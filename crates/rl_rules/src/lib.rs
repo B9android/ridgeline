@@ -87,6 +87,40 @@ pub enum Unlock {
     CorpsSystem,
 }
 
+impl Unlock {
+    /// What the capability does, in physical terms, for the tree screen.
+    pub fn what(self) -> String {
+        match self {
+            Unlock::Work(w) => {
+                let (f, d) = w.footprint_m();
+                format!("Can dig the {} ({f} x {d} m, {} man-hours before doctrine)", w.name(), w.base_man_hours())
+            }
+            Unlock::SkirmishScreen => format!(
+                "Light company skirmishes: aimed fire to {} m before the line opens up",
+                SCREEN_REACH_PCT * 200 / 100
+            ),
+            Unlock::Riflemen => format!(
+                "Screen carries rifles: reach {} m, aim {}% tighter, loading {}x slower",
+                RIFLE_RANGE_M,
+                100 - RIFLE_SIGMA_PCT,
+                RIFLE_RELOAD_PCT as f64 / 100.0
+            ),
+            Unlock::HorseArtillery => format!("Batteries move at {} m/s off the road, not 0.8", HORSE_GUN_PACE_DM as f64 / 10.0),
+            Unlock::CorpsSystem => "Each corps commander sends his own orders from his own headquarters".to_string(),
+        }
+    }
+}
+
+/// Skirmish screen: reach as a percentage of musket range (a quarter further: aimed shots from men out in front).
+pub const SCREEN_REACH_PCT: i64 = 125;
+/// Rifles: reach in metres, aim as a percentage of the musket's dispersion
+/// (after the screen's aimed fire), and reload as a percentage of the musket's.
+pub const RIFLE_RANGE_M: i64 = 300;
+pub const RIFLE_SIGMA_PCT: i64 = 50;
+pub const RIFLE_RELOAD_PCT: i64 = 240;
+/// Horse artillery pace, decimetres a second (foot batteries make 8).
+pub const HORSE_GUN_PACE_DM: i64 = 35;
+
 /// One physical number in [`Rules`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stat {
@@ -109,6 +143,21 @@ pub enum Stat {
     SupplyRangePct,
     ForagePct,
     DrillPct,
+    /// M11: cavalry weight in the charge, the time a winning squadron takes to
+    /// re-form, and how much a wall of bayonets turns horses away.
+    CavShockPct,
+    CavReformS,
+    CavRefusalPct,
+    /// M11: an officer's time to turn a report into orders.
+    StaffPct,
+    /// M11: speed of campaign dispatches between headquarters.
+    DispatchPct,
+    /// M11: men in the skirmish screen (100 = the light company).
+    ScreenPct,
+    /// M11: what a baggage train carries.
+    TrainPct,
+    /// M11: powder smoke from each musket shot.
+    SmokePct,
 }
 
 /// What a doctrine does. Percent values are integers so data stays exact.
@@ -207,7 +256,7 @@ pub const DOCTRINES: &[Doctrine] = &[
         cost: 2,
         requires: &["light_screen"],
         effects: &[Effect::Unlock(Unlock::Riflemen)],
-        blurb: "Slow-loading, long-ranged marksmen.",
+        blurb: "The light company carries rifles: slow to load, but aimed shots tell at 300 m.",
     },
     Doctrine {
         id: "art_horse",
@@ -216,7 +265,7 @@ pub const DOCTRINES: &[Doctrine] = &[
         cost: 2,
         requires: &[],
         effects: &[Effect::Unlock(Unlock::HorseArtillery)],
-        blurb: "Batteries that keep up with cavalry.",
+        blurb: "Gunners ride: batteries move at a horse's trot and keep up with the cavalry.",
     },
     Doctrine {
         id: "art_emplacements",
@@ -234,7 +283,7 @@ pub const DOCTRINES: &[Doctrine] = &[
         cost: 3,
         requires: &[],
         effects: &[Effect::Unlock(Unlock::CorpsSystem), Effect::Pct(Stat::CourierSpeed, 115)],
-        blurb: "Self-contained corps and faster dispatch riders.",
+        blurb: "Corps with their own staffs send their own orders; dispatch riders ride faster.",
     },
     Doctrine {
         id: "eng_sappers",
@@ -335,16 +384,95 @@ pub const DOCTRINES: &[Doctrine] = &[
         effects: &[Effect::Pct(Stat::DrillPct, 200)],
         blurb: "Regiments resting in camp drill twice as fast.",
     },
+    Doctrine {
+        id: "cav_rally",
+        name: "Rally on the trumpet",
+        branch: Branch::Cavalry,
+        cost: 1,
+        requires: &[],
+        effects: &[Effect::Pct(Stat::CavReformS, 50)],
+        blurb: "Squadrons that win a charge re-form in 15 seconds, not 30, and can go again.",
+    },
+    Doctrine {
+        id: "cav_cuirassiers",
+        name: "Cuirassiers",
+        branch: Branch::Cavalry,
+        cost: 2,
+        requires: &[],
+        effects: &[Effect::Pct(Stat::CavShockPct, 160)],
+        blurb: "Big men on big horses in breastplates: three-fifths more weight in the charge.",
+    },
+    Doctrine {
+        id: "cav_lancers",
+        name: "Lancers",
+        branch: Branch::Cavalry,
+        cost: 2,
+        requires: &["cav_rally"],
+        effects: &[Effect::Pct(Stat::CavRefusalPct, 70)],
+        blurb: "The lance outreaches the bayonet: a wall of bayonets turns horses away less often.",
+    },
+    Doctrine {
+        id: "light_open_order",
+        name: "Open order",
+        branch: Branch::LightTroops,
+        cost: 1,
+        requires: &["light_screen"],
+        effects: &[Effect::Pct(Stat::ScreenPct, 200)],
+        blurb: "Two companies of every battalion go forward to skirmish, not one.",
+    },
+    Doctrine {
+        id: "staff_chief",
+        name: "Chief of staff",
+        branch: Branch::Staff,
+        cost: 1,
+        requires: &[],
+        effects: &[Effect::Pct(Stat::StaffPct, 60)],
+        blurb: "A trained staff turns reports into orders in little more than half the time.",
+    },
+    Doctrine {
+        id: "staff_semaphore",
+        name: "Semaphore line",
+        branch: Branch::Staff,
+        cost: 1,
+        requires: &["staff_chief"],
+        effects: &[Effect::Pct(Stat::DispatchPct, 200)],
+        blurb: "Relays of riders and signal towers: dispatches between headquarters arrive twice as fast.",
+    },
+    Doctrine {
+        id: "log_wagons",
+        name: "Larger wagons",
+        branch: Branch::Logistics,
+        cost: 1,
+        requires: &["log_depots"],
+        effects: &[Effect::Pct(Stat::TrainPct, 150)],
+        blurb: "Four-horse wagons: each baggage train carries half as much again.",
+    },
+    Doctrine {
+        id: "eng_pioneers",
+        name: "Pioneer battalions",
+        branch: Branch::Engineering,
+        cost: 1,
+        requires: &["eng_sappers"],
+        effects: &[Effect::Pct(Stat::DigManHourScalePct, 80), Effect::Unlock(Unlock::Work(WorkKind::Battery))],
+        blurb: "Pioneers with picks and gabions: works go faster still, and batteries can be dug.",
+    },
+    Doctrine {
+        id: "wpn_powder",
+        name: "Improved powder",
+        branch: Branch::Weapons,
+        cost: 1,
+        requires: &[],
+        effects: &[Effect::Pct(Stat::MusketRange, 115), Effect::Pct(Stat::SmokePct, 75)],
+        blurb: "Finer, cleaner powder: the ball carries further and each shot makes less smoke.",
+    },
 ];
 
 impl Doctrine {
-    /// False for doctrines whose only effect is a unit type or system the
-    /// sim does not have yet. They stay in the tree as data but are not
-    /// offered, so no one spends points on nothing.
+    /// Every doctrine does something in the sim since M11; kept so callers
+    /// that filter on it still compile, and so a future placeholder can be
+    /// held back again.
     pub fn implemented(&self) -> bool {
-        self.effects.iter().any(|e| {
-            !matches!(e, Effect::Unlock(Unlock::SkirmishScreen | Unlock::Riflemen | Unlock::HorseArtillery | Unlock::CorpsSystem))
-        })
+        !self.effects.is_empty()
     }
 }
 
@@ -394,6 +522,18 @@ pub struct Rules {
     pub forage_pct: i64,
     /// Campaign: percentage on how fast units in camp improve.
     pub drill_pct: i64,
+    /// M11: percentages on cavalry shock and on the bayonet wall's hold
+    /// against horse; seconds a winning squadron takes to re-form.
+    pub cav_shock_pct: i64,
+    pub cav_refusal_pct: i64,
+    pub cav_reform_s: i64,
+    /// M11: percentages on officers' staff time, dispatch speed, screen
+    /// men, baggage-train loads and musket smoke.
+    pub staff_pct: i64,
+    pub dispatch_pct: i64,
+    pub screen_pct: i64,
+    pub train_pct: i64,
+    pub smoke_pct: i64,
     pub unlocks: Vec<Unlock>,
 }
 
@@ -426,6 +566,14 @@ impl Rules {
             supply_range_m: 6_000,
             forage_pct: 100,
             drill_pct: 100,
+            cav_shock_pct: 100,
+            cav_refusal_pct: 100,
+            cav_reform_s: 30,
+            staff_pct: 100,
+            dispatch_pct: 100,
+            screen_pct: 100,
+            train_pct: 100,
+            smoke_pct: 100,
             unlocks: vec![Unlock::Work(WorkKind::Trench), Unlock::Work(WorkKind::Abatis)],
         }
     }
@@ -440,6 +588,62 @@ impl Rules {
 
     pub fn man_hours(&self, k: WorkKind) -> i64 {
         k.base_man_hours() * self.dig_man_hour_scale_pct / 100
+    }
+
+    /// The physical number a stat stands for, with its unit, as the tree
+    /// screen shows it: (what, value).
+    pub fn reading(&self, s: Stat) -> (&'static str, String) {
+        let m = |v: Fx, unit: &str| format!("{:.2} {unit}", v.to_num::<f64>());
+        match s {
+            Stat::Ranks => ("Ranks in line", format!("{}", self.ranks)),
+            Stat::PaceLine => ("Pace in line", m(self.pace_line, "m/s")),
+            Stat::PaceColumn => ("Pace in column", m(self.pace_column, "m/s")),
+            Stat::ChangeLineColumnS => ("Line to column", format!("{} s", self.change_line_column_s)),
+            Stat::ChangeToSquareS => ("Form square", format!("{} s", self.change_to_square_s)),
+            Stat::ReloadS => ("Musket reload", format!("{:.1} s", self.reload_s.to_num::<f64>())),
+            Stat::MisfirePct => ("Misfires", format!("{}%", self.misfire_pct)),
+            Stat::MusketRange => ("Musket range", format!("{} m", self.musket_range.to_num::<i64>())),
+            Stat::MusketDispersionPct => ("Volley spread", format!("{} mrad", self.musket_sigma_v_mrad)),
+            Stat::StressPct => ("Stress taken", format!("{}%", self.stress_pct)),
+            Stat::DigManHourScalePct => ("Redoubt labour", format!("{} man-hours", self.man_hours(WorkKind::Redoubt))),
+            Stat::CourierSpeed => ("Courier speed", m(self.courier_speed, "m/s")),
+            Stat::CohesionRecovery => ("Order regained", format!("{:.1}%/s", 100.0 * self.cohesion_recovery.to_num::<f64>())),
+            Stat::ShockPct => ("Weight in the charge", format!("{}%", self.shock_pct)),
+            Stat::GunReloadPct => ("Gun service time", format!("{}%", self.gun_reload_pct)),
+            Stat::CanisterPct => ("Canister balls", format!("{}%", self.canister_pct)),
+            Stat::SupplyRangePct => ("Depot reach", format!("{:.1} km", self.supply_range_m as f64 / 1000.0)),
+            Stat::ForagePct => ("Food foraged", format!("{}%", self.forage_pct)),
+            Stat::DrillPct => ("Drill in camp", format!("{}%", self.drill_pct)),
+            Stat::CavShockPct => ("Cavalry weight", format!("{}%", self.cav_shock_pct)),
+            Stat::CavReformS => ("Squadron re-forms", format!("{} s", self.cav_reform_s)),
+            Stat::CavRefusalPct => ("Bayonets turn horses", format!("{}%", self.cav_refusal_pct)),
+            Stat::StaffPct => ("Staff time", format!("{}%", self.staff_pct)),
+            Stat::DispatchPct => ("Dispatch speed", format!("{}%", self.dispatch_pct)),
+            Stat::ScreenPct => ("Skirmishers", format!("{} companies", self.screen_pct as f64 / 100.0)),
+            Stat::TrainPct => ("Train load", format!("{}%", self.train_pct)),
+            Stat::SmokePct => ("Smoke per shot", format!("{}%", self.smoke_pct)),
+        }
+    }
+
+    /// Effects of `d` on these rules, one line each, as "what: before -> after".
+    pub fn effect_lines(&self, d: &Doctrine) -> Vec<String> {
+        let mut r = self.clone();
+        let mut out = Vec::new();
+        for &e in d.effects {
+            match e {
+                Effect::Unlock(u) => {
+                    r.apply(e);
+                    out.push(u.what());
+                }
+                Effect::Set(s, _) | Effect::Pct(s, _) => {
+                    let (what, before) = r.reading(s);
+                    r.apply(e);
+                    let after = r.reading(s).1;
+                    out.push(format!("{what}: {before} -> {after}"));
+                }
+            }
+        }
+        out
     }
 
     fn apply(&mut self, e: Effect) {
@@ -475,6 +679,14 @@ impl Rules {
                 Stat::SupplyRangePct => self.supply_range_m = self.supply_range_m * p / 100,
                 Stat::ForagePct => self.forage_pct = self.forage_pct * p / 100,
                 Stat::DrillPct => self.drill_pct = self.drill_pct * p / 100,
+                Stat::CavShockPct => self.cav_shock_pct = self.cav_shock_pct * p / 100,
+                Stat::CavReformS => self.cav_reform_s = self.cav_reform_s * p / 100,
+                Stat::CavRefusalPct => self.cav_refusal_pct = self.cav_refusal_pct * p / 100,
+                Stat::StaffPct => self.staff_pct = self.staff_pct * p / 100,
+                Stat::DispatchPct => self.dispatch_pct = self.dispatch_pct * p / 100,
+                Stat::ScreenPct => self.screen_pct = self.screen_pct * p / 100,
+                Stat::TrainPct => self.train_pct = self.train_pct * p / 100,
+                Stat::SmokePct => self.smoke_pct = self.smoke_pct * p / 100,
             },
         }
     }

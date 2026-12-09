@@ -236,7 +236,7 @@ impl Nation {
         let horse_coat = PALETTE[(coat_ix + 1 + r.below(3) as usize) % PALETTE.len()].1;
         let horse = Uniform { coat: horse_coat, facings, trousers, headgear: pick(&mut r, &[Headgear::Helmet, Headgear::Shako, Headgear::Bearskin]) };
         let guns = Uniform { coat: pick(&mut r, &[coat, PALETTE[1].1, PALETTE[6].1]), facings: Rgb(176, 32, 30), trousers, headgear: Headgear::Shako };
-        let leaning = Path::ALL[r.below(3) as usize];
+        let leaning = Path::CLASSIC[r.below(3) as usize];
         let mut culture = [0u16; 6];
         for c in culture.iter_mut() {
             *c = 80 + r.below(220) as u16;
@@ -245,7 +245,8 @@ impl Nation {
         match leaning {
             Path::Shock => culture[Trait::Bold as usize] += 200,
             Path::Guns => culture[Trait::Cautious as usize] += 200,
-            Path::Fire => culture[Trait::Steady as usize] += 200,
+            Path::Fire | Path::Light => culture[Trait::Steady as usize] += 200,
+            Path::Horse => culture[Trait::Bold as usize] += 200,
         }
         Nation { name, adjective, foot, horse, guns, leaning, culture }
     }
