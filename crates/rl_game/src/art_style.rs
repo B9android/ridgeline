@@ -6,7 +6,8 @@
 //!
 //! Styles: `polished` (finished low poly), `diorama`, `watercolour`,
 //! `engraving` (hand-coloured print), `pixel`, `ligne` (ligne-claire cel),
-//! `photo` (film and lens look on the same models).
+//! `photo` (film and lens look on the same models). Chosen in the book of
+//! orders (Esc) under 'Art style', or with `--style` at launch.
 //! Without `--style` nothing is added and the frame is untouched.
 //!
 //! Prototype only: written for side-by-side screenshots. The pass is modelled
@@ -68,21 +69,42 @@ impl Plugin for ArtStylePlugin {
     }
 }
 
-/// Put the style on the battle camera and set the camera up for it.
-fn attach(launch: Res<Launch>, cams: Query<Entity, (With<Camera3d>, Without<ArtStyle>)>, mut commands: Commands) {
-    let Some(mode) = launch.style.as_deref().and_then(style_index) else { return };
-    if mode == 0 {
-        return;
-    }
-    for e in &cams {
-        // The pass reads a plain (single-sample) depth texture.
-        commands.entity(e).insert((Msaa::Off, ArtStyle { params: Vec4::new(mode as f32, 0.0, 0.3, 4.0), ..default() }));
-        match STYLES[mode as usize] {
-            // Watercolour and engraving want soft, warm light and no bloom.
-            "watercolour" | "engraving" | "ligne" => {
-                commands.entity(e).remove::<bevy::post_process::bloom::Bloom>();
+/// The chosen style, an index into `STYLES`. Low poly (`none`) by default;
+/// `--style` sets it at launch and the book of orders (Esc) changes it in
+/// game. Nothing is added to the camera until a style is chosen.
+#[derive(Resource, Clone, Copy, Default)]
+pub struct ArtStyleChoice(pub u32);
+
+/// Names shown in the book of orders, in `STYLES` order.
+pub const STYLE_LABELS: [&str; 8] = ["Low poly", "Polished", "Diorama", "Watercolour", "Engraving", "Pixel", "Ligne claire", "Photo"];
+
+/// Put the chosen style on the battle camera.
+fn attach(
+    launch: Res<Launch>,
+    choice: Option<Res<ArtStyleChoice>>,
+    mut cams: Query<(Entity, Option<&mut ArtStyle>), With<Camera3d>>,
+    mut commands: Commands,
+) {
+    let mode = match choice {
+        Some(c) => c.0,
+        None => {
+            let m = launch.style.as_deref().and_then(style_index).unwrap_or(0);
+            commands.insert_resource(ArtStyleChoice(m));
+            m
+        }
+    };
+    for (e, st) in &mut cams {
+        match st {
+            Some(mut st) => {
+                if st.params.x != mode as f32 {
+                    st.params.x = mode as f32;
+                }
             }
-            _ => {}
+            // The pass reads a plain (single-sample) depth texture, hence MSAA off.
+            None if mode != 0 => {
+                commands.entity(e).insert((Msaa::Off, ArtStyle { params: Vec4::new(mode as f32, 0.0, 0.3, 4.0), ..default() }));
+            }
+            None => {}
         }
     }
 }

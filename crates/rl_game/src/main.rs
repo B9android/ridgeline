@@ -11,6 +11,7 @@
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
 //! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
 //! Space pause | +/- time compression | T tilt-shift on/off.
+//! Art styles (optional shaders, low poly by default): Esc, Art style.
 //! Campaign (`--scenario campaign [--french P] [--allied P] [--play]`):
 //! Y doctrine menu | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).

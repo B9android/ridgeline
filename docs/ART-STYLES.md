@@ -9,7 +9,9 @@ ridgeline-game --style watercolour            # polished | diorama | watercolour
 ridgeline-game --screenshot s.png --no-hud --style engraving --auto --advance 700 --cam-dist 300 --cam-pitch 0.55 --focus 5
 ```
 
-`--no-hud` hides the parchment panels for side-by-side shots. Screenshots are in
+The default stays the low-poly look; styles are optional. In game, pick one in the
+book of orders (Esc) under **Art style** (low poly, polished, diorama, watercolour, engraving, pixel,
+ligne, photo). `--no-hud` hides the parchment panels for side-by-side shots. Screenshots are in
 the project files under `ridgeline-bevy/art-styles/`, made on llvmpipe (software
 Vulkan) at 1600x900.
 
