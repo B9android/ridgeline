@@ -172,12 +172,20 @@ impl Sim {
         if riding {
             return true;
         }
-        // M9: the order comes from the marshal of the unit's own corps.
-        let corps_hq = crate::dispatch::unit_of(&cmd)
+        let hq = self.order_hq(side, &cmd);
+        self.marshal_order(side, hq, cmd)
+    }
+
+    /// Where a marshal's order to a unit rides from. M9: the marshal of the
+    /// unit's own corps. M11: only if the army has the corps system;
+    /// otherwise every order rides from the army's headquarters.
+    pub fn order_hq(&self, side: Side, cmd: &Command) -> V2 {
+        let corps_system = self.rules(side).has(rl_rules::Unlock::CorpsSystem);
+        let corps_hq = crate::dispatch::unit_of(cmd)
+            .filter(|_| corps_system)
             .and_then(|bn| self.corps_officer(side, self.bns[bn as usize].corps))
             .map(|o| self.officers[o as usize].pos);
-        let hq = corps_hq.unwrap_or_else(|| self.marshal_hq(side));
-        self.marshal_order(side, hq, cmd)
+        corps_hq.unwrap_or_else(|| self.marshal_hq(side))
     }
 
     /// The classic (M6) marshal's six-hourly decisions: doctrine,
@@ -364,13 +372,15 @@ impl Sim {
                         }
                     }
                     Arm::Cavalry if b.charge.is_none() => {
-                        let reach = if mar.path == Path::Shock { fxi(1200) } else { fxi(600) };
+                        // M11: the horse path's cavalry rides boldly too.
+                        let bold = matches!(mar.path, Path::Shock | Path::Horse);
+                        let reach = if bold { fxi(1200) } else { fxi(600) };
                         let pos = b.pos;
                         let prey = self
                             .bns
                             .iter()
                             .filter(|e| e.side != side && e.alive > 0 && !e.aggregated && e.pos.dist(pos) < reach)
-                            .filter(|e| e.formation != Formation::Square && (e.kind == Arm::Artillery || e.morale >= Morale::Shaken || mar.path == Path::Shock))
+                            .filter(|e| e.formation != Formation::Square && (e.kind == Arm::Artillery || e.morale >= Morale::Shaken || bold))
                             .min_by_key(|e| e.pos.dist(pos))
                             .map(|e| e.id);
                         if let Some(t) = prey {
@@ -1333,7 +1343,7 @@ impl Sim {
                     }
                 }
                 Arm::Cavalry if b.charge.is_none() => {
-                    let reach = if mar.path == Path::Shock { fxi(1200) } else { fxi(700) };
+                    let reach = if matches!(mar.path, Path::Shock | Path::Horse) { fxi(1200) } else { fxi(700) };
                     let prey = near
                         .iter()
                         .filter(|e| e.pos.dist(pos) < reach && e.formation != Formation::Square)
@@ -1341,7 +1351,7 @@ impl Sim {
                             e.kind == Arm::Artillery
                                 || e.shaken
                                 || e.strength < 100
-                                || mar.path == Path::Shock && e.kind != Arm::Cavalry
+                                || matches!(mar.path, Path::Shock | Path::Horse) && e.kind != Arm::Cavalry
                                 || e.kind == Arm::Cavalry && e.strength * 10 < self.bns[id as usize].alive * 8
                         })
                         .min_by_key(|e| (!e.shaken, e.pos.dist(pos), e.bn))

@@ -164,7 +164,9 @@ impl Sim {
             let target = self.bns[d.to as usize].pos;
             let aim = d.via.unwrap_or(target);
             let going = Fx::from_num(self.world.going_in(d.pos, &cond).max(30)) / fxi(100);
-            d.pos = d.pos.approach(aim, self.rules(d.side).courier_speed * going * self.dtk());
+            // M11: the semaphore line speeds dispatches between headquarters.
+            let r = self.rules(d.side);
+            d.pos = d.pos.approach(aim, r.courier_speed * fx(r.dispatch_pct, 100) * going * self.dtk());
             if d.via.is_some() && d.pos.dist(aim) < fxi(20) {
                 d.via = None;
             }

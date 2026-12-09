@@ -172,6 +172,30 @@ impl Sim {
 
     /// Choose targets, then let every loaded, eligible man fire.
 /// (Struck men are collected as soldier index | shooter arm << ARM_SHIFT.)
+    /// M11: does this battalion have a skirmish screen out? Foot of an army
+    /// with the screen, not in square.
+    pub fn screens(&self, b: &Battalion) -> bool {
+        b.kind == Arm::Infantry && b.formation != Formation::Square && self.rules(b.side).has(rl_rules::Unlock::SkirmishScreen)
+    }
+
+    /// How far a side's skirmishers reach: a quarter further than the musket,
+    /// or the rifle's reach if that is further.
+    pub fn screen_range(&self, side: Side) -> Fx {
+        let r = self.rules(side);
+        let reach = r.musket_range * fx(rl_rules::SCREEN_REACH_PCT, 100);
+        if r.has(rl_rules::Unlock::Riflemen) { reach.max(fxi(rl_rules::RIFLE_RANGE_M)) } else { reach }
+    }
+
+    /// Men in a battalion's screen: its light company (a sixth), or more in
+    /// open order.
+    pub fn screen_men(&self, i: usize) -> usize {
+        let b = &self.bns[i];
+        if !self.screens(b) {
+            return 0;
+        }
+        (b.men as i64 * self.rules(b.side).screen_pct / 600) as usize
+    }
+
     pub(crate) fn fire_step(&mut self) {
         let n = self.bns.len();
         for i in 0..n {
@@ -184,6 +208,8 @@ impl Sim {
                 && b.dest.is_none();
             let range = match b.kind {
                 Arm::Artillery => fxi(crate::artillery::ROUND_SHOT_RANGE),
+                // M11: a skirmish screen opens the fight further out.
+                _ if self.screens(b) => self.screen_range(b.side),
                 _ => self.rules(b.side).musket_range,
             };
             // terrain: rain, snow and fog hide targets beyond what a man can see.
@@ -227,6 +253,8 @@ impl Sim {
             }
             let b = &self.bns[i];
             let rules = &self.armies[b.side.idx()].rules;
+            // M11: improved powder makes less smoke.
+            let puff = (crate::smoke::MUSKET_PUFF as i64 * rules.smoke_pct / 100) as u32;
             let reload_ticks = (rules.reload_s * fxi(TICKS_PER_SEC)).to_num::<i64>().max(4);
             let reload_ticks = if b.morale >= Morale::Wavering { reload_ticks * 3 / 2 } else { reload_ticks };
             // terrain: wet priming in rain and snow.
@@ -236,6 +264,18 @@ impl Sim {
             let sv = fx(rules.musket_sigma_v_mrad, 1000) * fear;
             let sh = fx(rules.musket_sigma_h_mrad, 1000) * fear;
             let (first, men, formation, facing, slots) = (b.first as usize, b.men as usize, b.formation, b.facing, b.slots);
+            // M11: beyond musket range only the skirmishers fire, aimed and
+            // from out in front of the line; rifles reach further, load slower.
+            let long = b.pos.dist(self.bns[t].pos) > rules.musket_range;
+            let screen_n = if long { self.screen_men(i) } else { 0 };
+            let rifles = long && rules.has(rl_rules::Unlock::Riflemen);
+            let (sv, sh, reload_ticks) = if long {
+                let aim = if rifles { fx(rl_rules::RIFLE_SIGMA_PCT, 200) } else { fx(1, 2) };
+                let reload = if rifles { reload_ticks * rl_rules::RIFLE_RELOAD_PCT / 100 } else { reload_ticks };
+                (sv * aim, sh * aim, reload)
+            } else {
+                (sv, sh, reload_ticks)
+            };
             // Works of the target's side near it, for cover.
             let tgt = &self.bns[t];
             let cover: Vec<(V2, V2, Fx)> = self
@@ -248,12 +288,13 @@ impl Sim {
             let (half_w, half_h) = tgt.kind.body();
             let mut fired = 0u32;
             let mut shots_at = 0u32;
-            for k in first..first + men {
+            let shooters = if long { first..first + screen_n.min(men) } else { first..first + men };
+            for k in shooters {
                 if self.soldiers.state[k] != SoldierState::Ok || self.soldiers.ammo[k] == 0 {
                     continue;
                 }
                 let slot = self.soldiers.slot[k];
-                if !slots.can_fire(formation, slot) {
+                if !long && !slots.can_fire(formation, slot) {
                     continue;
                 }
                 if self.soldiers.reload[k] > 0 {
@@ -265,7 +306,7 @@ impl Sim {
                 let aim_k = tfirst + self.fire_rng.below(tmen as u64) as usize;
                 let aim = self.soldiers.pos[aim_k];
                 let to = aim - me;
-                if formation == Formation::Square {
+                if formation == Formation::Square && !long {
                     let (r, f) = slots.slot_facing(formation, slot);
                     if to.norm().dot(V2::local_to_world(facing, r, f)) < fx(5, 10) {
                         continue;
@@ -275,7 +316,7 @@ impl Sim {
                 self.soldiers.reload[k] = reload_ticks as u16 + jitter;
                 self.soldiers.ammo[k] -= 1;
                 self.soldiers.fired[k] = self.tick;
-                self.smoke.emit(me, crate::smoke::MUSKET_PUFF);
+                self.smoke.emit(me, puff);
                 fired += 1;
                 if self.fire_rng.chance(misfire) {
                     continue;
@@ -297,6 +338,9 @@ impl Sim {
                 let stop = fx(self.world.cover_percent(pj) * 6, 1000);
                 if stop > ZERO && self.fire_rng.chance(stop) {
                     continue;
+                }
+                if long && self.bns[t].side != self.bns[i].side {
+                    self.tally.screen_hits[self.bns[i].side.idx()] += 1;
                 }
                 downed.push(j as u32 | if self.bns[t].side == self.bns[i].side { FRIENDLY } else { 0 });
             }
@@ -462,6 +506,48 @@ impl Sim {
         best.2
     }
 
+    /// The chance that attacker `i` breaks defender `j` at `contact`, with
+    /// the attacker's front at `front` (otherwise the attacker gives way).
+    fn shock_odds(&self, i: usize, j: usize, contact: V2, front: V2) -> Fx {
+        let (a, d) = (&self.bns[i], &self.bns[j]);
+        let ar = &self.armies[a.side.idx()].rules;
+        // M11: the pas de charge drives foot; cuirassiers weigh in on horse.
+        let weight = if a.kind == Arm::Cavalry { ar.cav_shock_pct } else { ar.shock_pct };
+        let impetus = a.resolve * a.cohesion * a.quality * shock_mass(a.formation, a.kind) * a.kind.charge_speed()
+            * fx(weight, 100);
+        let bayonets = fxi(self.bayonets_facing(j, contact, front, fxi(20)) as i64);
+        let wall = (bayonets / fxi(30)).min(ONE);
+        // M11: lances outreach the bayonet.
+        let refusal = if a.kind == Arm::Cavalry { fx(36, 10) * fx(ar.cav_refusal_pct, 100) } else { fx(8, 10) };
+        let hold = fx(4, 10) + wall * refusal;
+        let volley = if d.volley_tick <= self.tick && self.tick - d.volley_tick < 10 * TICKS_PER_SEC as u64 { fx(13, 10) } else { ONE };
+        let works = ONE
+            + self
+                .works
+                .iter()
+                .filter(|w| w.side == d.side && w.pos.dist(contact) < fxi(30))
+                .map(|w| w.cover())
+                .max()
+                .unwrap_or(ZERO);
+        let steadiness = d.resolve * d.cohesion * d.quality * hold * volley * works;
+        let ratio = impetus / (impetus + steadiness).max(fx(1, 100));
+        (ratio - fx(1, 2)) * fxi(3) + fx(1, 2)
+    }
+
+    /// M11: the odds a charge by `a` breaks `d` if it struck now, at the
+    /// defender's man nearest the attacker (for tests and the HUD).
+    pub fn charge_odds(&self, a: usize, d: usize) -> Fx {
+        let b = &self.bns[a];
+        let front = b.pos + b.facing.scale(b.slots.slot(b.formation, 0).1);
+        let (df, dm) = (self.bns[d].first as usize, self.bns[d].men as usize);
+        let contact = (df..df + dm)
+            .filter(|&k| self.soldiers.state[k] == SoldierState::Ok)
+            .map(|k| self.soldiers.pos[k])
+            .min_by_key(|p| p.dist(front))
+            .unwrap_or(self.bns[d].pos);
+        self.shock_odds(a, d, contact, front)
+    }
+
     /// Shock: a formed body closing on an enemy is resolved before contact.
     /// The attacker's impetus (resolve, order, mass, speed) meets the
     /// defender's steadiness (resolve, order, the bayonets actually facing
@@ -497,24 +583,7 @@ impl Sim {
                 if contact.dist(front) > fxi(15) || (contact - a.pos).norm().dot(a.facing) < fx(5, 10) {
                     continue;
                 }
-                let impetus = a.resolve * a.cohesion * a.quality * shock_mass(a.formation, a.kind) * a.kind.charge_speed()
-                    * fx(self.armies[a.side.idx()].rules.shock_pct, 100);
-                let bayonets = fxi(self.bayonets_facing(j, contact, front, fxi(20)) as i64);
-                let wall = (bayonets / fxi(30)).min(ONE);
-                let refusal = if a.kind == Arm::Cavalry { fx(36, 10) } else { fx(8, 10) };
-                let hold = fx(4, 10) + wall * refusal;
-                let volley = if d.volley_tick <= self.tick && self.tick - d.volley_tick < 10 * TICKS_PER_SEC as u64 { fx(13, 10) } else { ONE };
-                let works = ONE
-                    + self
-                        .works
-                        .iter()
-                        .filter(|w| w.side == d.side && w.pos.dist(contact) < fxi(30))
-                        .map(|w| w.cover())
-                        .max()
-                        .unwrap_or(ZERO);
-                let steadiness = d.resolve * d.cohesion * d.quality * hold * volley * works;
-                let ratio = impetus / (impetus + steadiness).max(fx(1, 100));
-                let p = (ratio - fx(1, 2)) * fxi(3) + fx(1, 2);
+                let p = self.shock_odds(i, j, contact, front);
                 let roll = self.morale_rng.unit();
                 results.push(if roll < p { (j, i) } else { (i, j) });
                 break;
@@ -523,6 +592,9 @@ impl Sim {
         for (lose, win) in results {
             if self.bns[lose].morale != Morale::Routing {
                 self.tally.routs_shock[self.bns[win].side.idx()] += 1;
+                if self.bns[win].kind == Arm::Cavalry {
+                    self.tally.routs_horse[self.bns[win].side.idx()] += 1;
+                }
             }
             let l = &mut self.bns[lose];
             l.resolve = (l.resolve - fx(55, 100)).max(ZERO);
@@ -533,9 +605,11 @@ impl Sim {
             l.shocks_lost += 1;
             // The side that gives way goes: a repulsed charge or a broken line.
             l.morale = Morale::Routing;
+            // M11: trained squadrons rally on the trumpet sooner.
+            let reform_s = if self.bns[win].kind == Arm::Cavalry { self.rules(self.bns[win].side).cav_reform_s } else { 30 };
             let w = &mut self.bns[win];
             w.resolve = (w.resolve + fx(10, 100)).min(ONE);
-            w.shock_ready = self.tick + 30 * TICKS_PER_SEC as u64;
+            w.shock_ready = self.tick + (reform_s * TICKS_PER_SEC) as u64;
             if w.charge.is_some() {
                 w.charge = None;
                 w.dest = None;
