@@ -62,6 +62,7 @@ fn the_marshal_does_not_see_what_his_men_cannot() {
 /// On the first day the marshal spends: it raises, builds, and sends men
 /// out to take towns while the main army marches.
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn the_marshal_expands_and_spends_from_the_first_day() {
     let mut sim = vs_passive();
     let c = sim.campaign.as_ref().unwrap();
@@ -83,6 +84,7 @@ fn the_marshal_expands_and_spends_from_the_first_day() {
 /// A grand-marshal campaign replays: its orders are re-derived, its state
 /// is hashed.
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn a_grand_campaign_is_deterministic() {
     let mut a = vs_passive();
     let mut b = vs_passive();

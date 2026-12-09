@@ -3,7 +3,7 @@
 A from-scratch restart of Ridgeline, with the simulation and the visuals first. Start with [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the concept and the code structure on one page. [`docs/REDESIGN.md`](docs/REDESIGN.md) keeps the long critique, design reasoning and milestone plan.
 
 - **Engine:** Bevy 0.20.1
-- **Toolchain:** Rust 1.97 or later (built and tested with 1.100.1)
+- **Toolchain:** Rust 1.97.1 or later (built and tested with 1.100.1)
 
 ## Run
 
@@ -26,11 +26,12 @@ cargo run --release -p rl_cli -- replay b.save    # M7: play a save back with ke
 cargo run --release -p rl_cli -- campaign --french shock --allied guns --days 7 --save c.save
 cargo run --release -p rl_cli -- campaign --load c.save --days 3   # resume a save
 cargo run --release -p rl_cli -- campaign --size 61440 --corps 3 --days 30   # M9: the 60 km island, three corps a side
-cargo test --release --workspace                  # 122 tests, incl. M1-M10 and S2 exit tests, review fixes, terrain, weather and Bevy tests
-cargo test --release -p rl_sim -- --ignored       # the slow M3 brigade, M5 meeting, S2 150-duel, M7 10-day campaign and M9 60 km month tests
+cargo test-fast       # the default tier: every test that finishes in seconds (under a minute once built)
+cargo test-slow       # adds the slow tier: a few campaign and duel tests of about a minute each
+cargo test-long       # only the long sim runs: M3 brigade, M5 meeting, S2 150-duel, M7 10-day campaign, M8 island series, M9 60 km month (hours)
 ```
 
-On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libxkbcommon-dev` to build. The first build of Bevy takes several minutes.
+On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libxkbcommon-dev` to build. The first build of Bevy takes several minutes. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the branch workflow and the test tiers.
 
 ### Game options
 

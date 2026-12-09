@@ -1,2 +1,26 @@
+# Build output
 /target
+**/*.rs.bk
+
+# Sim and render artefacts written by rl_cli, rl_game and tools/shots.sh
 *.ppm
+*.png
+*.jpg
+*.save
+*.save.names
+*.oob
+/shots/
+/out/
+
+# Keep the shipped fonts and any images deliberately placed under assets/
+!crates/*/assets/**
+
+# Archives and patches passed around outside git
+*.zip
+*.patch
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

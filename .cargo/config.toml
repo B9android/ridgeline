@@ -1,0 +1,8 @@
+# Test tiers (see CONTRIBUTING.md):
+#   cargo test-fast   every test that finishes in seconds; run before each push
+#   cargo test-slow   adds the slow tier (a few tests of about a minute each)
+#   cargo test-long   only the ignored long sim runs (campaigns, balance suites: up to hours)
+[alias]
+test-fast = "test --release --workspace"
+test-slow = "test --release --workspace --features rl_sim/slow-tests,rl_game/slow-tests"
+test-long = "test --release -p rl_sim -- --ignored"

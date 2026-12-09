@@ -305,6 +305,7 @@ mod tests {
     /// launch builds a campaign; the player's orders go in; the game saves;
     /// loading the save (as the menu's Load does) resumes it exactly.
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
     fn a_campaign_from_the_menu_saves_and_resumes_exactly() {
         let mut launch = crate::Launch::from_args();
         launch.world = WorldParams { seed: 7, size_m: 8_192, spacing_m: 16 };
