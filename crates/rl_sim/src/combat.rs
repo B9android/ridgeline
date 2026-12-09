@@ -341,7 +341,7 @@ impl Sim {
             .map(|b| (b.side, b.pos, b.facing, shock_mass(b.formation, b.kind) * b.kind.charge_speed()))
             .collect();
         let routing: Vec<(Side, V2)> =
-            self.bns.iter().filter(|b| b.morale == Morale::Routing).map(|b| (b.side, b.pos)).collect();
+            self.bns.iter().filter(|b| b.morale == Morale::Routing && b.alive > 0).map(|b| (b.side, b.pos)).collect();
         for i in 0..n {
             let enemy_near = self.enemy_within(&self.bns[i], fxi(250));
             let nearest_enemy = self
@@ -390,10 +390,22 @@ impl Sim {
             b.morale = if b.alive == 0 { Morale::Routing } else { b.morale.next(b.resolve, enemy_near) };
             let broke = (b.morale == Morale::Routing && was != Morale::Routing).then_some(b.side);
             match b.morale {
+                // A battalion with no one left stands where it fell. (It
+                // used to run on for ever, until it left the island and its
+                // distance overflowed: the campaign crash.)
+                Morale::Routing if b.alive == 0 => {
+                    b.dest = None;
+                    b.road = None;
+                    b.charge = None;
+                }
                 Morale::Routing => {
                     // Run from the nearest enemy; the battalion's order is gone.
                     let away = nearest_enemy.map_or(-b.facing, |e| (b.pos - e).norm());
-                    b.dest = Some(b.pos + away.scale(fxi(200)));
+                    // Men run as far as the shore and no further (a rout
+                    // that ran on for days left the island and overflowed).
+                    let edge = fxi(self.world.params.size_m as i64 - 64);
+                    let to = b.pos + away.scale(fxi(200));
+                    b.dest = Some(V2::new(to.x.clamp(fxi(64), edge), to.y.clamp(fxi(64), edge)));
                     b.task = None;
                     b.changing = None;
                     b.cohesion = b.cohesion.min(fx(25, 100));

@@ -23,10 +23,12 @@ pub mod formation;
 pub mod march;
 pub mod oob;
 pub mod replay;
+pub mod marshal;
 pub mod roads;
 pub mod save;
 pub mod scenario;
 pub mod smoke;
+pub mod trial;
 pub mod weather;
 pub mod will;
 pub mod operational;
@@ -1009,7 +1011,7 @@ impl Sim {
         }
         for side in &self.belief {
             for c in side {
-                h.u64(c.bn as u64 | (c.strength as u64) << 32);
+                h.u64(c.bn as u64 | (c.strength as u64) << 32 | (c.formation as u64) << 56 | (c.shaken as u64) << 60);
                 h.v2(c.pos);
                 h.u64(c.seen);
             }
@@ -1038,6 +1040,7 @@ impl Sim {
             for m in &c.marshals {
                 h.u64(m.objective.map_or(u64::MAX, |o| o as u64) ^ (m.fighting as u64) << 40);
                 h.u64(m.standoff.unwrap_or(u64::MAX));
+                m.hash_into(&mut h);
             }
         }
         for k in 0..self.soldiers.len() {

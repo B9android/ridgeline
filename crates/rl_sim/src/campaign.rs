@@ -8,9 +8,9 @@
 //! orders are sim-internal (like an officer's), so a replay re-derives them.
 
 use crate::march::RESOLVE_M;
-use crate::{Arm, Command, Formation, Intent, Morale, Side, Sim, SoldierState, TICKS_PER_SEC};
+use crate::{Arm, Command, Formation, Morale, Side, Sim, SoldierState, TICKS_PER_SEC};
 use rl_core::{Fx, ONE, V2, ZERO, fx, fxi};
-use rl_rules::{DOCTRINES, doctrine};
+use rl_rules::DOCTRINES;
 
 /// Ticks in one campaign hour.
 pub const HOUR: u64 = 3600 * TICKS_PER_SEC as u64;
@@ -218,7 +218,7 @@ impl Path {
     }
 }
 
-/// The computer's commander for one side.
+/// The computer's commander for one side. Its brain lives in `marshal.rs`.
 #[derive(Clone, Debug)]
 pub struct Marshal {
     pub side: Side,
@@ -234,6 +234,36 @@ pub struct Marshal {
     /// M9: the corps this marshal commands (battalions with this `corps`).
     /// The first marshal of a side (corps 0) also runs its economy.
     pub corps: u8,
+    /// Which brain runs this marshal.
+    pub brain: crate::marshal::Brain,
+    /// Tick of the next decision (the `Grand` brain sets its own pace).
+    pub next_think: u64,
+    /// What the marshal knows of the enemy: every unit his men have
+    /// reported, where and when last seen. Built from the side's belief
+    /// only, never from the truth.
+    pub intel: Vec<crate::marshal::Sighting>,
+    /// Units given a task away from the main army: (unit, task).
+    pub roles: Vec<(u32, crate::marshal::Role)>,
+}
+
+impl Marshal {
+    /// A marshal of `path` for `side`, leading through `officer`, with the
+    /// default (`Grand`) brain.
+    pub fn new(side: Side, path: Path, officer: u32) -> Marshal {
+        Marshal {
+            side,
+            path,
+            officer,
+            objective: None,
+            fighting: false,
+            standoff: None,
+            corps: 0,
+            brain: crate::marshal::Brain::Grand,
+            next_think: 0,
+            intel: Vec::new(),
+            roles: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -252,6 +282,9 @@ pub struct Campaign {
     /// Ticks between the marshals' decisions (six hours on campaign; a
     /// minute when a marshal runs a single battle).
     pub think_ticks: u64,
+    /// Each side's capital: the town whose fall loses the campaign. Known
+    /// to both sides.
+    pub homes: [Option<u32>; 2],
 }
 
 impl Campaign {
@@ -393,12 +426,18 @@ impl Sim {
             self.supply_step();
             self.logistics_hour();
         }
-        // In battle the marshals think every hour.
+        // The classic marshal thinks on the campaign's beat (every hour in
+        // battle); the grand marshal keeps his own (see `marshal.rs`).
         let fighting = self.campaign.as_ref().is_some_and(|c| c.marshals.iter().any(|m| m.fighting));
-        let think = if fighting { think.min(HOUR) } else { think };
-        if self.tick.is_multiple_of(think) {
-            let n = self.campaign.as_ref().map_or(0, |c| c.marshals.len());
-            for m in 0..n {
+        let beat = self.tick.is_multiple_of(if fighting { think.min(HOUR) } else { think });
+        let n = self.campaign.as_ref().map_or(0, |c| c.marshals.len());
+        for m in 0..n {
+            let mar = &self.campaign.as_ref().expect("campaign").marshals[m];
+            let due = match mar.brain {
+                crate::marshal::Brain::Classic => beat,
+                crate::marshal::Brain::Grand => self.tick >= mar.next_think,
+            };
+            if due {
                 self.marshal_think(m);
             }
         }
@@ -705,338 +744,5 @@ impl Sim {
         }
         let n = fxi(live.len() as i64);
         Some(live.iter().fold(V2::ZERO, |a, &p| a + p.scale(ONE / n)))
-    }
-
-    /// Issue an order as the marshal: checked, not logged (a replay
-    /// re-derives it).
-    fn order(&mut self, cmd: Command) -> bool {
-        // M8: orders beyond earshot of the marshal ride as dispatches.
-        let Some(side) = self.owner(cmd) else {
-            return false;
-        };
-        // M9: the order comes from the marshal of the unit's own corps.
-        let corps_hq = crate::dispatch::unit_of(&cmd)
-            .and_then(|bn| self.corps_officer(side, self.bns[bn as usize].corps))
-            .map(|o| self.officers[o as usize].pos);
-        let hq = corps_hq.unwrap_or_else(|| self.marshal_hq(side));
-        self.marshal_order(side, hq, cmd)
-    }
-
-    /// The marshal's six-hourly decisions: doctrine, building, raising, and
-    /// where the army goes.
-    fn marshal_think(&mut self, m: usize) {
-        let mar = self.campaign.as_ref().expect("campaign").marshals[m].clone();
-        let side = mar.side;
-        let s = side.idx();
-        // M9: only the first marshal of a side keeps its purse and builds.
-        let economy = !self.campaign.as_ref().expect("campaign").marshals[..m]
-            .iter()
-            .any(|o| o.side == side);
-        if economy {
-            // 1. Doctrine: next on the path, else the cheapest open one.
-            let picked = self.armies[s].loadout.picked.clone();
-            let next = mar
-                .path
-                .doctrines()
-                .iter()
-                .copied()
-                .find(|id| !picked.contains(id))
-                .or_else(|| {
-                    self.armies[s]
-                        .loadout
-                        .available()
-                        .iter()
-                        .min_by_key(|d| d.cost)
-                        .map(|d| d.id)
-                });
-            if let Some(id) = next
-                && let Some(ix) = DOCTRINES.iter().position(|d| d.id == id)
-                && doctrine(id).is_some()
-            {
-                self.order(Command::Adopt {
-                    side,
-                    doctrine: ix as u8,
-                });
-            }
-
-            // 2. Build: barracks at home, a depot near the front, an academy.
-            let centre = self.army_centre(side);
-            let c = self.campaign.as_ref().expect("campaign");
-            let busy = c
-                .towns
-                .iter()
-                .any(|t| t.works.is_some_and(|(_, w, _)| w == side));
-            if !busy {
-                let mine: Vec<(usize, &Town)> = c
-                    .towns
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.owner == Some(side))
-                    .collect();
-                let best = mine
-                    .iter()
-                    .min_by_key(|(i, t)| (t.rank, *i))
-                    .map(|(i, _)| *i);
-                let has = |b: Building| mine.iter().any(|(_, t)| t.has(b));
-                let front = centre.and_then(|cp| {
-                    mine.iter()
-                        .filter(|(_, t)| !t.has(Building::Depot))
-                        .min_by_key(|(_, t)| t.pos.dist(cp))
-                        .map(|(i, _)| *i)
-                });
-                let depot_far = centre.is_some_and(|cp| {
-                    !mine.iter().any(|(_, t)| {
-                        t.has(Building::Depot)
-                            && t.pos.dist(cp) < fxi(self.armies[s].rules.supply_range_m) * fx(7, 10)
-                    })
-                });
-                let want = if !has(Building::Barracks) {
-                    best.map(|i| (i, Building::Barracks))
-                } else if depot_far {
-                    front.map(|i| (i, Building::Depot))
-                } else if !has(Building::Academy) {
-                    best.map(|i| (i, Building::Academy))
-                } else {
-                    None
-                };
-                if let Some((t, b)) = want {
-                    self.order(Command::Build {
-                        side,
-                        town: t as u32,
-                        building: b,
-                    });
-                }
-            }
-
-            // 3. Raise: the arm furthest below the path's mix.
-            let mut have = [0u32; 3];
-            for b in self.bns.iter().filter(|b| b.side == side && b.alive > 0) {
-                have[b.kind as usize] += 1;
-            }
-            let mix = mar.path.mix();
-            let kind = [Arm::Infantry, Arm::Cavalry, Arm::Artillery]
-                .into_iter()
-                .min_by_key(|&k| (have[k as usize] * 1000 / mix[k as usize], k as u8))
-                .expect("three arms");
-            let c = self.campaign.as_ref().expect("campaign");
-            let home = c
-                .towns
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    t.owner == Some(side) && (t.has(Building::Barracks) || t.rank == 0)
-                })
-                .min_by_key(|(i, t)| (!t.has(Building::Barracks), *i))
-                .map(|(i, _)| i as u32);
-            if let Some(town) = home {
-                self.order(Command::Raise { side, town, kind });
-            }
-        }
-
-        // 4. Operations, for this marshal's own corps.
-        let Some(centre) = self.corps_centre(side, mar.corps) else {
-            return;
-        };
-        // The enemy that matters is the enemy near us, not the centre of his
-        // whole army: a patrol 2 km off is not a battle, and a split army is
-        // attacked where it actually stands.
-        let near_foes: Vec<(V2, u32)> = self
-            .bns
-            .iter()
-            .filter(|b| b.side != side && b.alive > 0 && b.morale != Morale::Routing && b.pos.dist(centre) < fxi(RESOLVE_M))
-            .map(|b| (b.pos, b.alive))
-            .collect();
-        let near_men: u64 = near_foes.iter().map(|&(_, n)| n as u64).sum();
-        let own_men: u64 = self
-            .bns
-            .iter()
-            .filter(|b| Self::in_corps(b, &mar) && b.alive > 0 && b.morale != Morale::Routing)
-            .map(|b| b.alive as u64)
-            .sum();
-        let enemy_near = near_men > 0 && near_men * 1000 >= own_men * THREAT_PER_MILLE;
-        let enemy = if enemy_near {
-            let n = fxi(near_foes.len() as i64);
-            Some(near_foes.iter().fold(V2::ZERO, |a, &(p, _)| a + p.scale(ONE / n)))
-        } else {
-            self.army_centre(side.foe())
-        };
-        let o = mar.officer as usize;
-        let mine: Vec<u32> = self
-            .bns
-            .iter()
-            .filter(|b| Self::in_corps(b, &mar) && b.alive > 0 && b.morale != Morale::Routing)
-            .map(|b| b.id)
-            .collect();
-        if enemy_near && self.army_broken(side) {
-            // Beaten: fall back on the nearest town of ours away from the
-            // enemy, there to rally, refill and drill.
-            self.officers[o].intent = None;
-            let foe = enemy.unwrap_or(centre);
-            let c = self.campaign.as_ref().expect("campaign");
-            let refuge = c
-                .towns
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.owner == Some(side) && t.pos.dist(foe) > centre.dist(foe))
-                .min_by_key(|(i, t)| (t.pos.dist(centre), *i))
-                .or_else(|| c.towns.iter().enumerate().max_by_key(|(i, t)| (t.pos.dist(foe), *i)))
-                .map(|(_, t)| t.pos);
-            if let Some(tp) = refuge {
-                let facing = (foe - tp).norm();
-                let right = V2::local_to_world(facing, ONE, ZERO);
-                let all: Vec<u32> = self
-                    .bns
-                    .iter()
-                    .filter(|b| Self::in_corps(b, &mar) && b.alive > 0)
-                    .map(|b| b.id)
-                    .collect();
-                let n = all.len() as i64;
-                for (k, id) in all.into_iter().enumerate() {
-                    let spot = tp + right.scale(fxi(160) * (fxi(2 * k as i64 - (n - 1)) / fxi(2))) - facing.scale(fxi(300));
-                    self.order(Command::RoadMarch { bn: id, to: tp, spot, facing });
-                }
-            }
-            let c = self.campaign.as_mut().expect("campaign");
-            c.marshals[m].objective = None;
-            c.marshals[m].fighting = false;
-            c.marshals[m].standoff = None;
-            c.retreats[s] += 1;
-            return;
-        } else if enemy_near {
-            // Battle: the officer fights it; guns come up, horse watches its chance.
-            let foe = enemy.unwrap_or(centre);
-            let to = (foe - centre).norm();
-            // Is the enemy's foot coming on? (Most of it moving our way.)
-            let (mut foot, mut coming) = (0, 0);
-            for b in self.bns.iter().filter(|b| b.side != side && b.kind == Arm::Infantry && b.alive > 0) {
-                foot += 1;
-                if b.dest.is_some_and(|d| d.dist(centre) < b.pos.dist(centre)) {
-                    coming += 1;
-                }
-            }
-            // A standoff: neither side has come on for a while. The stronger
-            // side goes in, whatever its school prefers.
-            let since = mar.standoff.unwrap_or(self.tick);
-            let stalled = coming * 2 <= foot
-                && self.tick.saturating_sub(since) >= STANDOFF_MIN * 60 * crate::TICKS_PER_SEC as u64
-                && own_men >= near_men;
-            let attack = mar.path.attacks(coming * 2 > foot) || stalled;
-            let standoff = if attack || coming * 2 > foot { None } else { Some(since) };
-            self.campaign.as_mut().expect("campaign").marshals[m].standoff = standoff;
-            let intent = if attack {
-                Intent::Attack { objective: foe }
-            } else {
-                Intent::Hold { at: centre, facing: to, dig: self.rules(side).can_build(rl_rules::WorkKind::Trench) }
-            };
-            let same = match (self.officers[o].intent, intent) {
-                (Some(Intent::Attack { objective: a }), Intent::Attack { objective: b }) => a.dist(b) < fxi(250),
-                (Some(Intent::Hold { .. }), Intent::Hold { .. }) => true,
-                _ => false,
-            };
-            if !mar.fighting || !same {
-                self.officers[o].intent = Some(intent);
-                for k in 0..self.officers[o].sent.len() {
-                    self.officers[o].sent[k] = None;
-                }
-            }
-            for id in mine {
-                let b = &self.bns[id as usize];
-                match b.kind {
-                    Arm::Artillery => {
-                        let near = self.nearest_foe(id);
-                        if let Some(p) = near {
-                            let d = p.dist(b.pos);
-                            // A battery that stands keeps its ground while it can reach;
-                            // one supporting an attack keeps 550 m off.
-                            let far = if mar.path == Path::Guns { fxi(950) } else { fxi(700) };
-                            if d > far || d < fxi(300) {
-                                let spot = p - (p - b.pos).norm().scale(fxi(550));
-                                self.order(Command::MoveTo { bn: id, to: spot });
-                            } else if b.dest.is_some() {
-                                self.order(Command::Halt { bn: id });
-                            }
-                        }
-                    }
-                    Arm::Cavalry if b.charge.is_none() => {
-                        let reach = if mar.path == Path::Shock { fxi(1200) } else { fxi(600) };
-                        let pos = b.pos;
-                        let prey = self
-                            .bns
-                            .iter()
-                            .filter(|e| e.side != side && e.alive > 0 && !e.aggregated && e.pos.dist(pos) < reach)
-                            .filter(|e| e.formation != Formation::Square && (e.kind == Arm::Artillery || e.morale >= Morale::Shaken || mar.path == Path::Shock))
-                            .min_by_key(|e| e.pos.dist(pos))
-                            .map(|e| e.id);
-                        if let Some(t) = prey {
-                            self.order(Command::Charge { bn: id, target: t });
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        } else {
-            // An attacking marshal at least as strong as the enemy goes for
-            // his army; otherwise march on the nearest town not ours (an
-            // enemy town counts nearer).
-            self.officers[o].intent = None;
-            let men = |s: Side| -> u64 { self.bns.iter().filter(|b| b.side == s).map(|b| b.alive as u64).sum() };
-            let bold = mar.path.attacks(false) && men(side) * 10 >= men(side.foe()) * 9;
-            let c = self.campaign.as_ref().expect("campaign");
-            let town = c
-                .towns
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.owner != Some(side))
-                .min_by_key(|(i, t)| {
-                    let d = t.pos.dist(centre).to_num::<i64>();
-                    let bias = if t.owner.is_some() { 3 } else { 4 } + t.rank as i64;
-                    (d * bias, *i)
-                })
-                .map(|(i, t)| (i as u32, t.pos));
-            // Seek the enemy: march on the town nearest his army.
-            let hunt = if bold {
-                enemy.and_then(|e| c.towns.iter().enumerate().min_by_key(|(i, t)| (t.pos.dist(e), *i)).map(|(i, t)| (i as u32, t.pos)))
-            } else {
-                None
-            };
-            // A town of ours under siege or raided comes first: relieve it.
-            let relieve = c
-                .towns
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.owner == Some(side) && (t.raided > 0 || t.siege.is_some_and(|(w, _)| w != side)))
-                .min_by_key(|(i, t)| (t.pos.dist(centre), *i))
-                .map(|(i, t)| (i as u32, t.pos));
-            let Some((ti, tp)) = relieve.or(hunt).or(town) else { return };
-            let fresh = mar.objective != Some(ti);
-            let facing = enemy.map_or((tp - centre).norm(), |e| (e - tp).norm());
-            let right = V2::local_to_world(facing, ONE, ZERO);
-            let n = mine.len() as i64;
-            for (k, id) in mine.into_iter().enumerate() {
-                let b = &self.bns[id as usize];
-                let idle = b.road.is_none() && b.dest.is_none();
-                if fresh || idle {
-                    let off = fxi(160) * (fxi(2 * k as i64 - (n - 1)) / fxi(2));
-                    let spot = tp + right.scale(off) - facing.scale(fxi(if b.kind == Arm::Infantry { 0 } else { 250 }));
-                    if b.pos.dist(spot) > fxi(60) {
-                        self.order(Command::RoadMarch { bn: id, to: tp, spot, facing });
-                    }
-                }
-            }
-            let c = self.campaign.as_mut().expect("campaign");
-            c.marshals[m].objective = Some(ti);
-            c.marshals[m].standoff = None;
-        }
-        let c = self.campaign.as_mut().expect("campaign");
-        c.marshals[m].fighting = enemy_near;
-    }
-
-    fn nearest_foe(&self, id: u32) -> Option<V2> {
-        let b = &self.bns[id as usize];
-        self.bns
-            .iter()
-            .filter(|o| o.side != b.side && o.alive > 0 && o.morale != Morale::Routing)
-            .map(|o| o.pos)
-            .min_by_key(|p| p.dist(b.pos))
     }
 }

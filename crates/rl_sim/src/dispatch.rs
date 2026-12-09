@@ -97,7 +97,7 @@ pub(crate) fn unit_of(cmd: &Command) -> Option<u32> {
 }
 
 /// Where an order sends its unit, for captured papers.
-fn destination(cmd: &Command) -> Option<V2> {
+pub(crate) fn destination(cmd: &Command) -> Option<V2> {
     match *cmd {
         Command::MoveTo { to, .. } => Some(to),
         Command::RoadMarch { spot, .. } => Some(spot),
@@ -225,7 +225,7 @@ impl Sim {
         self.dispatch.taken[d.side.idx()] += 1;
         let Some(dest) = destination(&d.cmd) else { return };
         let b = &self.bns[d.to as usize];
-        let c = Contact { bn: b.id, kind: b.kind, pos: dest, strength: (b.alive + 25) / 50 * 50, seen: self.tick, routing: false };
+        let c = Contact { bn: b.id, kind: b.kind, pos: dest, strength: (b.alive + 25) / 50 * 50, seen: self.tick, routing: false, formation: b.formation, shaken: false };
         let belief = &mut self.belief[d.side.foe().idx()];
         match belief.iter_mut().find(|k| k.bn == c.bn) {
             Some(k) => *k = c,

@@ -29,6 +29,7 @@ fn main() {
         Some("campaign") => campaign(&args),
         Some("oob") => oob(&args),
         Some("replay") => replay(&args),
+        Some("trial") => trial(&args),
         _ => {
             eprintln!(
                 "usage: ridgeline <command> [--seed N] [--size M]\n\
@@ -41,6 +42,7 @@ fn main() {
                  \x20 campaign [--french P] [--allied P] [--days D] [--divisions N] [--corps N] [--save F] [--load F]  M6/M9: a campaign (P: fire, shock, guns)\n\
                  \x20 oob new [--out F] | check F | fight F [--save S]  M7: write, check or fight an order of battle\n\
                  \x20 replay F [--every MIN]  M7: play a save back, with keyframes; checks the hash at the end\n\
+                 \x20 trial [--a grand] [--b passive] [--seeds N] [--days D]  campaigns between AIs (grand, classic, passive); who takes the other's capital\n\
                  \x20 bench [--men N]         ticks per second (with --men: the battle, reserves up to N men)"
             );
             std::process::exit(2);
@@ -631,4 +633,34 @@ fn replay(args: &[String]) {
     if first != save.hash || second != save.hash {
         std::process::exit(1);
     }
+}
+
+/// Campaigns between AIs (or an AI and a player who does nothing).
+fn trial(args: &[String]) {
+    use rl_sim::marshal::Brain;
+    use rl_sim::trial::{Player, line, series};
+    let word = |name: &str, d: &str| args.windows(2).find(|w| w[0] == name).map_or(d.to_string(), |w| w[1].clone());
+    let player = |s: String| if s == "passive" { Player::Passive } else { Player::Marshal(Brain::parse(&s).expect("grand, classic or passive")) };
+    let (a, b) = (player(word("--a", "grand")), player(word("--b", "passive")));
+    let n = arg(args, "--seeds", 8) as u64;
+    let first = arg(args, "--first", 1) as u64;
+    let days = arg(args, "--days", 20) as u64;
+    let seeds: Vec<u64> = (first..first + n).collect();
+    let t = Instant::now();
+    let results = series(&seeds, arg(args, "--size", 12_288), a, b, arg(args, "--divisions", 2) as u32, days * 24);
+    println!("{} vs {}: {} campaigns, at most {days} days each ({} s)", a.name(), b.name(), results.len(), t.elapsed().as_secs());
+    let (mut wa, mut wb, mut days_a) = (0, 0, 0u64);
+    for r in &results {
+        println!("{}", line(r));
+        if let Some(s) = r.winner {
+            if r.players[s.idx()] == a.name() {
+                wa += 1;
+                days_a += r.hours;
+            } else {
+                wb += 1;
+            }
+        }
+    }
+    let avg = if wa > 0 { days_a as f64 / wa as f64 / 24.0 } else { 0.0 };
+    println!("{} won {wa}, {} won {wb}, undecided {} (mean {avg:.1} days to win for {})", a.name(), b.name(), results.len() - wa - wb, a.name());
 }

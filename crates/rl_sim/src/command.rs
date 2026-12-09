@@ -73,6 +73,10 @@ pub struct Contact {
     pub strength: u32,
     pub seen: u64,
     pub routing: bool,
+    /// What the watcher could see of it: its formation, and whether its
+    /// ranks look shaken (ragged, wavering).
+    pub formation: Formation,
+    pub shaken: bool,
 }
 
 /// Within this range an officer gives orders by voice.
@@ -85,6 +89,14 @@ const REPORT_S: i64 = 5;
 /// Only horse reported in the last five minutes makes a battalion form square.
 const HORSE_FRESH_TICKS: u64 = 5 * 60 * TICKS_PER_SEC as u64;
 pub const BELIEF_TICKS: u64 = 20 * 60 * TICKS_PER_SEC as u64;
+
+/// Place of the `k`th of `n` battalions in lines of eight: (place in its
+/// line, line, battalions in that line).
+fn line_place(k: i64, n: i64) -> (i64, i64, i64) {
+    let (row, col) = (k / 8, k % 8);
+    let in_row = if (row + 1) * 8 <= n { 8 } else { n - row * 8 };
+    (col, row, in_row)
+}
 
 impl Sim {
     /// Add an officer commanding `units`.
@@ -179,7 +191,8 @@ impl Sim {
             return;
         }
         let night = {
-            let h = self.time_of_day_s() / 3600;
+            // Hour of the day (the clock runs on past midnight on campaign).
+            let h = self.time_of_day_s() / 3600 % 24;
             !(5..21).contains(&h)
         };
         let sight = if night { fxi(250) } else { fxi(SIGHT_M) };
@@ -213,7 +226,16 @@ impl Sim {
                 let Some(w) = seen_from else { continue };
                 let delay = (w.dist(hq) / speed).to_num::<i64>() * TICKS_PER_SEC;
                 let strength = (e.alive + 25) / 50 * 50;
-                let c = Contact { bn: e.id, kind: e.kind, pos: e.pos, strength, seen: self.tick, routing: e.morale == Morale::Routing };
+                let c = Contact {
+                    bn: e.id,
+                    kind: e.kind,
+                    pos: e.pos,
+                    strength,
+                    seen: self.tick,
+                    routing: e.morale == Morale::Routing,
+                    formation: e.formation,
+                    shaken: e.morale >= Morale::Shaken,
+                };
                 new.push((side, self.tick + delay as u64, c));
             }
         }
@@ -327,7 +349,10 @@ impl Sim {
             match intent {
                 Intent::Hold { at, facing, dig } => {
                     let right = V2::local_to_world(facing, ONE, ZERO);
-                    let slot = at + right.scale((frontage + fxi(30)) * (fxi(2 * k as i64 - (n - 1)) / fxi(2)));
+                    // Eight battalions to a line; more stand in a second
+                    // line 200 m behind (a corps does not hold 4 km of front).
+                    let (col, row, in_row) = line_place(k as i64, n);
+                    let slot = at + right.scale((frontage + fxi(30)) * (fxi(2 * col - (in_row - 1)) / fxi(2))) - facing.scale(fxi(200 * row));
                     if formation != Formation::Line {
                         self.send_once(o, k, Directive::Form(Formation::Line));
                     } else if pos.dist(slot) > fxi(15) {
@@ -356,13 +381,26 @@ impl Sim {
                 Intent::Attack { objective } => {
                     let to_obj = (objective - pos).norm();
                     let right = V2::local_to_world(to_obj, ONE, ZERO);
-                    let target = objective + right.scale(fxi(120) * (fxi(2 * k as i64 - (n - 1)) / fxi(2)));
+                    let (col, row, in_row) = line_place(k as i64, n);
+                    let target = objective + right.scale(fxi(120) * (fxi(2 * col - (in_row - 1)) / fxi(2))) - to_obj.scale(fxi(150 * row));
                     let enemy = belief.iter().map(|c| c.pos.dist(pos)).min().unwrap_or(fxi(10_000));
+                    // Men who have shot away their cartridges can only go in
+                    // with the bayonet.
+                    let (first, men) = (b.first as usize, b.men as usize);
+                    let standing = (first..first + men).filter(|&i| self.soldiers.state[i] == crate::SoldierState::Ok);
+                    let (mut up, mut dry) = (0, 0);
+                    for i in standing {
+                        up += 1;
+                        if self.soldiers.ammo[i] == 0 {
+                            dry += 1;
+                        }
+                    }
+                    let spent = up > 0 && dry * 10 >= up * 7;
                     // An aggressive officer goes in with the bayonet in column;
                     // a careful one advances in line, where a round shot takes
                     // two men instead of a file of twelve (S2), and fights it
                     // out with musketry.
-                    let deploy = aggression < fx(5, 10);
+                    let deploy = aggression < fx(5, 10) && !spent;
                     if deploy {
                         if formation != Formation::Line {
                             self.send_once(o, k, Directive::Form(Formation::Line));

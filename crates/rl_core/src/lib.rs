@@ -20,6 +20,17 @@ pub fn fx(num: i64, den: i64) -> Fx {
     Fx::from_num(num) / Fx::from_num(den)
 }
 
+/// Square root of a non-negative fixed-point value: exactly `Fx::sqrt`
+/// (the floor of the true root, to the last bit), computed with integer
+/// `u128::isqrt`, which is two to three times faster. Soldiers' steps take
+/// a square root each, so this is most of a resolved battle's time.
+#[inline]
+pub fn isqrt_fx(v: Fx) -> Fx {
+    let raw = v.to_bits();
+    assert!(raw >= 0, "square root of negative number");
+    Fx::from_bits((((raw as u128) << 32).isqrt()) as i64)
+}
+
 #[inline]
 pub fn fxi(v: i64) -> Fx {
     Fx::from_num(v)
@@ -61,7 +72,7 @@ impl V2 {
             let (x, y) = (self.x / k, self.y / k);
             return (x * x + y * y).sqrt() * k;
         }
-        self.len_sq().sqrt()
+        isqrt_fx(self.len_sq())
     }
     pub fn dist(self, o: V2) -> Fx {
         (self - o).len()
@@ -255,6 +266,20 @@ mod tests {
         for _ in 0..10_000 {
             let u = r.unit();
             assert!(u >= ZERO && u < ONE);
+        }
+    }
+
+    #[test]
+    fn integer_sqrt_matches_fixed_sqrt() {
+        let mut r = Rng::new(9);
+        for i in 0..200_000u64 {
+            let bits = (r.next_u64() >> (1 + i % 40)) as i64;
+            let x = Fx::from_bits(bits);
+            assert_eq!(isqrt_fx(x), x.sqrt(), "{x}");
+        }
+        for b in 0..10_000 {
+            let x = Fx::from_bits(b);
+            assert_eq!(isqrt_fx(x), x.sqrt());
         }
     }
 

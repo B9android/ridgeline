@@ -125,7 +125,7 @@ fn headquarters_forgets_old_contacts() {
     // A ghost: horse reported long ago, next to a French battalion.
     let horse = sim.bns.iter().position(|b| b.side == Side::Allied && b.kind == Arm::Cavalry).unwrap() as u32;
     let b = french_foot(&sim);
-    let ghost = Contact { bn: horse, kind: Arm::Cavalry, pos: sim.bns[b].pos + V2::from_int(0, 50), strength: 200, seen: 0, routing: false };
+    let ghost = Contact { bn: horse, kind: Arm::Cavalry, pos: sim.bns[b].pos + V2::from_int(0, 50), strength: 200, seen: 0, routing: false, formation: rl_sim::Formation::Line, shaken: false };
     sim.belief[Side::French.idx()].retain(|c| c.bn != horse);
     sim.belief[Side::French.idx()].push(ghost);
     for _ in 0..BELIEF_TICKS + 100 {

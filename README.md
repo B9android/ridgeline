@@ -106,7 +106,7 @@ A review of M1 to M6 for weak mechanics (fun, clarity, agency, exploits) led to 
 - **Doctrines that do nothing are not offered.** Skirmish screen, rifle companies and horse artillery unlock unit types the sim does not have yet; they stay in the tree as data but cannot be adopted. The shock path takes field bakeries instead of the skirmish screen, and the guns path improved locks instead of horse artillery.
 - **Player command in the client:** unit selection, order lines, an event log, auto-slow on contact, the true running speed, an end screen, doctrine and building menus, and refused orders in plain words.
 
-Still open from the review: the player sees the true enemy, while the AI acts on reports (M8 owns fog of war); Shift's "General's eye" costs nothing; shock is a single all-or-nothing roll; doctrine points come only with time, not with victories; abatis slow nobody.
+Still open from the review: the player sees the true enemy, while the AI marshal acts only on what his men report (see the enemy AI below); Shift's "General's eye" costs nothing; shock is a single all-or-nothing roll; doctrine points come only with time, not with victories; abatis slow nobody.
 
 ## What M0 contains
 
@@ -174,7 +174,7 @@ Balance: guns no longer dominates. A careful officer (aggression under 0.5) now 
 | 150 duels, 50 a pairing | Before (90 min) | After (to dusk) |
 |---|---|---|
 | Undecided | 31 | 1 |
-| Fire vs shock | 20-30* | 30-20 |
+| Fire vs shock | 20-30* | 30-20 (28-22 with the enemy-AI officers' lines of eight) |
 | Fire vs guns | 7-43* | 26-23 |
 | Shock vs guns | 27-23* | 27-23 |
 | Each path's way | | fire does 88% of its killing with the musket; shock breaks 69% of its victims by the charge; guns kill 257 a battle with artillery |
@@ -194,7 +194,29 @@ Balance: guns no longer dominates. A careful officer (aggression under 0.5) now 
 
 ## What M8 adds here: orders that ride
 
-The marshal's brain on belief is the enemy-AI work; this part makes his orders physical (`rl_sim/src/dispatch.rs`). On campaign, an order from the marshal to a unit more than 300 m from his headquarters is written out and carried by a rider at the side's courier speed, slowed by the ground, to wherever the unit now is, and carried out on arrival if it still makes sense. A rider within 400 m of formed enemy troops may be taken (0.4% a second, three times that near horse), and the captured papers put the unit, at the place it was being sent, into the enemy's belief. Orders go in two copies by different lines (mechanic 15, "send it three ways": one to three copies); the first to arrive is obeyed and the rest are dropped. `Sim::dispatch` counts orders delivered, copies taken and the mean delay per side. Duels keep instant orders, since their marshal stands with his army.
+The marshal's brain on belief is in the enemy AI section above; this part makes his orders physical (`rl_sim/src/dispatch.rs`). On campaign, an order from the marshal to a unit more than 300 m from his headquarters is written out and carried by a rider at the side's courier speed, slowed by the ground, to wherever the unit now is, and carried out on arrival if it still makes sense. A rider within 400 m of formed enemy troops may be taken (0.4% a second, three times that near horse), and the captured papers put the unit, at the place it was being sent, into the enemy's belief. Orders go in two copies by different lines (mechanic 15, "send it three ways": one to three copies); the first to arrive is obeyed and the rest are dropped. `Sim::dispatch` counts orders delivered, copies taken and the mean delay per side. Duels keep instant orders, since their marshal stands with his army.
+
+## What the enemy AI overhaul adds: a marshal who plays to win
+
+The computer's marshal (`rl_sim/src/marshal.rs`) is rebuilt to take the island from a player who starts equal, and it does so without seeing more than the player's own headquarters could.
+
+- **It plans on belief, not the truth.** Everything it knows of the enemy comes from its officers' reports (sight from its own men, cut by night, weather, smoke and the lie of the ground), kept as intelligence for three days with when and where each body was last seen. A place it has looked at and found empty is struck off. Captured dispatches add to it. The old marshal, which read the enemy's true positions, is kept as `Brain::Classic` to measure against.
+- **It builds an economy from day one.** It adopts its path's doctrines (square drill first when it has seen a lot of horse), builds up to three works at once (barracks at home, a depot when its army is out of supply, more barracks when short of men, an academy), and raises every regiment it can afford in its path's mix, with horse always in it.
+- **It expands.** Detachments take undefended towns while the main army is far from the enemy (a battalion goes only where it outnumbers the garrison one and a half times); its horse raids the enemy's towns; units out of cartridges go to the nearest safe town to refill and come back.
+- **It seeks a decisive battle, on its terms.** It weighs the enemy's strength from what it has seen (infantry 1, horse 1.2, a gun 6, its own men by quality), marches on the enemy army when at least 1.4 times as strong, otherwise holds a camp in close order away from it and builds up. In battle it bombards for half an hour, assaults when at least 1.2 times as strong and keeps going while it is not weaker, refuses battle and falls back below 0.85, and brings every unit within reach onto the field. Battalions out of cartridges go in with the bayonet. A beaten army (half its foot running, or its will spent) falls back on a town.
+- **It goes for the capital.** Each side has a home town; taking the enemy's ends the campaign. When the enemy army is gone or beaten, it marches on the capital and besieges it.
+- **Its orders ride.** Every order goes through `Sim::order`, so on campaign they travel as dispatches, can be late or be taken, and a replay re-derives them. An order already on its way is not sent again.
+- **Measured headless.** `rl_cli trial --a grand --b passive --seeds 8 --days 16` plays campaigns on new islands between AIs (`grand`, `classic`) or against a player who does nothing (`passive`), sides alternating, and prints who took whose capital and when.
+
+| Measured (12 km islands, 2 divisions a side, 16 days at most) | Result |
+|---|---|
+| Against a player who does nothing, 8 new islands | The AI took the capital on 7 of 8, between day 1.6 and day 6.1 (mean 4.4), holding 5 to 27 towns at the end. On the 8th it held 17 towns and four times the men, but the defender sat inside its built-up capital (see Known limits) |
+| Against the old marshal, which sees the truth | The new one won both campaigns that finished, each by taking the capital in the first day while the old marshal marched out and left it bare. The full 8-island series was cut short to save time |
+| The doctrine duels (150) | Unchanged: they keep the old marshal, since they measure the paths, and each path still wins its own way |
+
+The passive series ran on the tree before M9's minute-long steps; a spot check on the M9 tree took island 1's capital on day 3.2.
+
+Sim fixes found on the way: the campaign clock passed 24 hours, so after the first day every hour counted as night and sight fell to 250 m; dead battalions kept "routing" off the island until distances overflowed and the sim panicked; and battalions with no cartridges stood 150 m from the enemy for ever. Officers now draw a big line up in rows of eight battalions (a 20-battalion line was 4 km wide), and the fixed-point square root used for every distance is about 2.5 times faster (`isqrt_fx`, bit-identical).
 
 ## What M9 adds: operational speed, the 60 km island, the army's tail
 
@@ -250,6 +272,8 @@ What it does to the fighting:
 
 These are left for the milestones that own them.
 
+- **A beaten army inside a built-up capital can't be dug out.** Houses block sight and fire, and men don't fight in buildings, so a passive army that stays inside its capital is never shot at, and the town can't be besieged while it is there. The AI holds the rest of the island but can't finish the campaign (1 of 8 islands in the trials).
+- **The AI's own corps don't coordinate yet.** With several corps a side, each corps' marshal thinks on its own; the first one keeps the purse.
 - **Only the French have a player.** In the tactical battle the Allied colonel's cavalry waits in reserve; in a campaign the Allied marshal uses its horse.
 - **The duel site is lopsided:** on seed 1809 the open ground chosen for the doctrine duels lets the French guns sweep the Allied approach while the Allied guns can hardly reach. Sides alternate, so the totals are fair, but single duels depend on the side as much as the path.
 - **Replays don't scrub back past a raising:** a jump back stops at the first keyframe with the same men on the field (figures are drawn for every man the sim has). Battles scrub freely.

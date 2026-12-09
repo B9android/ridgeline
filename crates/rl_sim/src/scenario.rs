@@ -607,24 +607,12 @@ pub fn doctrine_duel(world: Arc<World>, seed: u64, paths: [crate::campaign::Path
             sim.add_unit(side, Arm::Cavalry, &format!("Horse {}", k + 1), p, facing, Formation::Line, 2, 100);
         }
         let (aggression, caution) = path.temper();
-        let officer = sim.add_officer(
-            side,
-            ["Gen. Morand", "Gen. Hale"][side.idx()],
-            centre - facing.scale(fxi(80)),
-            foot,
-            aggression,
-            caution,
-            20,
-        );
-        marshals.push(Marshal {
-            side,
-            path,
-            officer,
-            objective: None,
-            fighting: false,
-            standoff: None,
-            corps: 0,
-        });
+        let officer = sim.add_officer(side, ["Gen. Morand", "Gen. Hale"][side.idx()], centre - facing.scale(fxi(80)), foot, aggression, caution, 20);
+        // The duels measure the doctrine paths, so they keep the M6
+        // marshal, whose battle plan is its path's (and the S2 numbers).
+        let mut mar = Marshal::new(side, path, officer);
+        mar.brain = crate::marshal::Brain::Classic;
+        marshals.push(mar);
     }
     sim.campaign = Some(Campaign { marshals, think_ticks: 60 * crate::TICKS_PER_SEC as u64, ..Campaign::default() });
     sim
@@ -885,19 +873,12 @@ pub fn campaign_corps(
                 ],
             ][side.idx()][k as usize];
             let officer = sim.add_officer(side, general, centre, foot, aggression, caution, 30);
-            marshals.push(Marshal {
-                side,
-                path,
-                officer,
-                objective: None,
-                fighting: false,
-                standoff: None,
-                corps: k as u8,
-            });
+            marshals.push(Marshal { corps: k as u8, ..Marshal::new(side, path, officer) });
         }
     }
     let purse = Purse { recruits: 600, money: 600, points: 2, merit: 0 };
-    sim.campaign = Some(Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, ..Campaign::default() });
+    let homes = [Some(hf as u32), Some(ha as u32)];
+    sim.campaign = Some(Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, homes, ..Campaign::default() });
     // M8: the marshals' orders ride as dispatches, each in two copies.
     sim.enable_dispatches(2);
     // M9: each corps has its baggage train, and the men their bread and shoes.

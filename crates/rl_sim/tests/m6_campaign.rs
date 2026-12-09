@@ -75,6 +75,9 @@ fn raising_a_regiment_puts_raw_men_on_the_map_and_costs_the_purse() {
 #[test]
 fn towns_change_hands_and_yield_their_holders() {
     let mut sim = campaign(true);
+    // Siege mechanics only: no Allied marshal sending horse or detachments
+    // to the same town.
+    sim.campaign.as_mut().unwrap().marshals.clear();
     let c = sim.campaign.as_ref().unwrap();
     // A French battalion, stronger than the garrison, invests a neutral town
     // (not a walled one, which would need more men) for its capture hours.
