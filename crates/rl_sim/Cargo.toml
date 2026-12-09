@@ -7,3 +7,7 @@ edition.workspace = true
 rl_core.workspace = true
 rl_world.workspace = true
 rl_rules.workspace = true
+
+[features]
+# Runs the slow-tier tests (each about a minute). See CONTRIBUTING.md.
+slow-tests = []

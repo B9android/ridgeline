@@ -47,6 +47,7 @@ fn ammunition_is_refilled_in_supply_out_of_contact() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn horse_alone_raids_a_town_but_cannot_take_it() {
     let mut sim = campaign();
     // The Allied town furthest from any Allied unit.
@@ -69,6 +70,7 @@ fn horse_alone_raids_a_town_but_cannot_take_it() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn foot_weaker_than_the_garrison_cannot_take_a_town() {
     let mut sim = campaign();
     let c = sim.campaign.as_ref().unwrap();
