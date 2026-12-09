@@ -1,0 +1,230 @@
+//! Art-style prototypes (`--style <name>`): one full-screen pass after
+//! tonemapping that re-draws the finished frame as a painting, a print or
+//! pixel art. It reads the colour and the depth prepass, so it can find
+//! silhouettes (ink lines), ground vs. sky, and world positions (pigment and
+//! flock anchored to the land, not the screen).
+//!
+//! Styles: `polished` (finished low poly), `diorama`, `watercolour`,
+//! `engraving` (hand-coloured print), `pixel`, `ligne` (ligne-claire cel),
+//! `photo` (film and lens look on the same models).
+//! Without `--style` nothing is added and the frame is untouched.
+//!
+//! Prototype only: written for side-by-side screenshots. The pass is modelled
+//! on Bevy's `FullscreenMaterialPlugin`, plus the depth texture.
+
+use crate::{GameSet, Launch};
+use bevy::{
+    core_pipeline::{Core3d, Core3dSystems, FullscreenShader, tonemapping::tonemapping},
+    prelude::*,
+    render::{
+        Render, RenderApp, RenderStartup, RenderSystems,
+        camera::ExtractedCamera,
+        extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin},
+        render_resource::{
+            BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+            FragmentState, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor,
+            ShaderStages, ShaderType, TextureFormat, TextureSampleType,
+            binding_types::{texture_2d, texture_depth_2d, uniform_buffer},
+        },
+        renderer::{RenderContext, RenderDevice, ViewQuery},
+        view::{ExtractedView, ViewTarget},
+    },
+    core_pipeline::prepass::ViewPrepassTextures,
+};
+use std::collections::HashMap;
+
+pub const STYLES: [&str; 8] = ["none", "polished", "diorama", "watercolour", "engraving", "pixel", "ligne", "photo"];
+
+/// Style index for the shader, from the `--style` name.
+pub fn style_index(name: &str) -> Option<u32> {
+    let name = if name == "watercolor" { "watercolour" } else { name };
+    STYLES.iter().position(|s| *s == name).map(|i| i as u32)
+}
+
+/// The per-camera uniform. `mode` picks the style in the shader.
+#[derive(Component, Clone, Copy, ShaderType, Default, ExtractComponent)]
+#[extract_app(RenderApp)]
+pub struct ArtStyle {
+    /// Render-space position from clip space (for world-anchored textures).
+    pub world_from_clip: Mat4,
+    /// x: mode, y: time (s), z: near plane, w: pixel size (pixel style).
+    pub params: Vec4,
+    /// Viewport size in pixels (xy), camera distance to focus (z).
+    pub size: Vec4,
+}
+
+pub struct ArtStylePlugin;
+
+impl Plugin for ArtStylePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((ExtractComponentPlugin::<ArtStyle>::default(), UniformComponentPlugin::<ArtStyle>::default()))
+            .add_systems(Update, (attach, update, hide_hud).chain().in_set(GameSet::Present).after(crate::camera::camera_control));
+        bevy::asset::embedded_asset!(app, "art_style.wgsl");
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        render_app
+            .add_systems(RenderStartup, init_pipeline)
+            .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
+            .add_systems(Core3d, art_style_pass.after(tonemapping).in_set(Core3dSystems::PostProcess));
+    }
+}
+
+/// Put the style on the battle camera and set the camera up for it.
+fn attach(launch: Res<Launch>, cams: Query<Entity, (With<Camera3d>, Without<ArtStyle>)>, mut commands: Commands) {
+    let Some(mode) = launch.style.as_deref().and_then(style_index) else { return };
+    if mode == 0 {
+        return;
+    }
+    for e in &cams {
+        // The pass reads a plain (single-sample) depth texture.
+        commands.entity(e).insert((Msaa::Off, ArtStyle { params: Vec4::new(mode as f32, 0.0, 0.3, 4.0), ..default() }));
+        match STYLES[mode as usize] {
+            // Watercolour and engraving want soft, warm light and no bloom.
+            "watercolour" | "engraving" | "ligne" => {
+                commands.entity(e).remove::<bevy::post_process::bloom::Bloom>();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn update(
+    time: Res<Time>,
+    rig: Option<Res<crate::camera::CamRig>>,
+    mut cams: Query<(Entity, &Camera, &GlobalTransform, &mut ArtStyle)>,
+    mut commands: Commands,
+) {
+    for (e, cam, gt, mut st) in &mut cams {
+        let clip_from_world = cam.clip_from_view() * gt.affine().inverse();
+        st.world_from_clip = Mat4::from(clip_from_world).inverse();
+        st.params.y = time.elapsed_secs();
+        if let Some(sz) = cam.physical_viewport_size() {
+            st.size.x = sz.x as f32;
+            st.size.y = sz.y as f32;
+        }
+        let dist = rig.as_ref().map(|r| r.dist).unwrap_or(200.0);
+        st.size.z = dist;
+        let name = STYLES[st.params.x as usize];
+        // Camera tweaks per style (depth of field is re-inserted every frame
+        // by the camera rig, so override it here, after it).
+        match name {
+            // A tabletop model: strong tilt-shift.
+            "diorama" => {
+                commands.entity(e).insert(bevy::post_process::dof::DepthOfField {
+                    mode: bevy::post_process::dof::DepthOfFieldMode::Bokeh,
+                    focal_distance: dist,
+                    aperture_f_stops: (0.7 / dist).max(0.0002),
+                    ..default()
+                });
+            }
+            // Paintings and prints are sharp all over; pixel art too.
+            "watercolour" | "engraving" | "pixel" | "ligne" => {
+                commands.entity(e).remove::<bevy::post_process::dof::DepthOfField>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `--no-hud`: hide the parchment panels so the 3D view can be compared.
+fn hide_hud(launch: Res<Launch>, mut nodes: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>) {
+    if !launch.no_hud {
+        return;
+    }
+    for mut v in &mut nodes {
+        *v = Visibility::Hidden;
+    }
+}
+
+#[derive(Resource)]
+struct ArtStylePipeline {
+    layout: BindGroupLayoutDescriptor,
+    shader: Handle<Shader>,
+    vertex: bevy::render::render_resource::VertexState,
+    ids: HashMap<TextureFormat, CachedRenderPipelineId>,
+}
+
+fn init_pipeline(mut commands: Commands, asset_server: Res<AssetServer>, fullscreen: Res<FullscreenShader>) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "art_style_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (texture_2d(TextureSampleType::Float { filterable: true }), texture_depth_2d(), uniform_buffer::<ArtStyle>(true)),
+        ),
+    );
+    commands.insert_resource(ArtStylePipeline {
+        layout,
+        shader: asset_server.load("embedded://ridgeline_game/art_style.wgsl"),
+        vertex: fullscreen.to_vertex_state(),
+        ids: HashMap::new(),
+    });
+}
+
+#[derive(Component)]
+struct ArtStylePipelineId(CachedRenderPipelineId);
+
+fn prepare_pipelines(
+    mut commands: Commands,
+    cache: Res<PipelineCache>,
+    mut p: ResMut<ArtStylePipeline>,
+    views: Query<(Entity, &ExtractedView), (With<ExtractedCamera>, With<ArtStyle>)>,
+) {
+    for (e, view) in &views {
+        let fmt = view.target_format;
+        let id = if let Some(id) = p.ids.get(&fmt) {
+            *id
+        } else {
+            let desc = RenderPipelineDescriptor {
+                label: Some("art_style_pipeline".into()),
+                layout: vec![p.layout.clone()],
+                vertex: p.vertex.clone(),
+                fragment: Some(FragmentState {
+                    shader: p.shader.clone(),
+                    targets: vec![Some(ColorTargetState { format: fmt, blend: None, write_mask: ColorWrites::ALL })],
+                    ..default()
+                }),
+                ..default()
+            };
+            let id = cache.queue_render_pipeline(desc);
+            p.ids.insert(fmt, id);
+            id
+        };
+        commands.entity(e).insert(ArtStylePipelineId(id));
+    }
+}
+
+fn art_style_pass(
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &DynamicUniformIndex<ArtStyle>, &ArtStylePipelineId)>,
+    cache: Res<PipelineCache>,
+    p: Res<ArtStylePipeline>,
+    uniforms: Res<ComponentUniforms<ArtStyle>>,
+    device: Res<RenderDevice>,
+    mut ctx: RenderContext,
+) {
+    let (target, prepass, index, id) = view.into_inner();
+    let Some(pipeline) = cache.get_render_pipeline(id.0) else { return };
+    let Some(depth) = prepass.depth_only_view() else { return };
+    let Some(binding) = uniforms.uniforms().binding() else { return };
+    let post = target.post_process_write();
+    let bind_group = device.create_bind_group(
+        "art_style_bind_group",
+        &cache.get_bind_group_layout(&p.layout),
+        &BindGroupEntries::sequential((post.source, depth, binding.clone())),
+    );
+    let desc = RenderPassDescriptor {
+        label: Some("art_style_pass"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: post.destination,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations::default(),
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    };
+    let mut pass = ctx.command_encoder().begin_render_pass(&desc);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bind_group, &[index.index()]);
+    pass.draw(0..3, 0..1);
+}

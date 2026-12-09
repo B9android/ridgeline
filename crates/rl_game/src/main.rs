@@ -22,6 +22,7 @@
 // Bevy systems take their dependencies as parameters; long lists are normal.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+mod art_style;
 mod bands;
 mod camera;
 mod capture;
@@ -111,6 +112,10 @@ pub struct Launch {
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
     pub replay: Option<String>,
+    /// art: `--style <polished|diorama|watercolour|engraving|pixel|ligne>`.
+    pub style: Option<String>,
+    /// art: `--no-hud` hides the panels (style comparisons).
+    pub no_hud: bool,
 }
 
 impl Launch {
@@ -150,6 +155,8 @@ impl Launch {
             sheet: get("--sheet"),
             oob: get("--oob"),
             replay: get("--replay"),
+            style: get("--style"),
+            no_hud: args.iter().any(|a| a == "--no-hud"),
         }
     }
 }
@@ -203,7 +210,8 @@ impl Plugin for RidgelinePlugin {
             .add_plugins((weather::WeatherPlugin, water::WaterPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
-            .add_plugins(sound::SoundPlugin);
+            .add_plugins(sound::SoundPlugin)
+            .add_plugins(art_style::ArtStylePlugin);
     }
 }
 
