@@ -1,0 +1,15 @@
+[package]
+name = "rl_game"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ridgeline-game"
+path = "src/main.rs"
+
+[dependencies]
+rl_core.workspace = true
+rl_world.workspace = true
+rl_rules.workspace = true
+rl_sim.workspace = true
+bevy.workspace = true

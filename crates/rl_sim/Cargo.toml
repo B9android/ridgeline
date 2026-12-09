@@ -1,0 +1,9 @@
+[package]
+name = "rl_sim"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rl_core.workspace = true
+rl_world.workspace = true
+rl_rules.workspace = true

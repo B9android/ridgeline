@@ -1,0 +1,12 @@
+[package]
+name = "rl_cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ridgeline"
+path = "src/main.rs"
+
+[dependencies]
+rl_world.workspace = true
+rl_sim.workspace = true

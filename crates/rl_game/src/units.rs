@@ -1,0 +1,255 @@
+//! Figures: infantry, cavalry, gun crews and their guns, colour parties.
+//! Every figure of one type shares one mesh and one material, so Bevy draws
+//! each type as a single instanced batch; the gait (leg swing and bob) runs in
+//! the vertex shader (`figure.wesl`), driven by a per-figure `MeshTag`.
+//! Positions blend between sim ticks. The fallen lie where they fell.
+
+use crate::{AppState, GameSet, Origin, meshes, sim_bridge::SimRes, to3};
+use bevy::{
+    asset::embedded_asset,
+    mesh::MeshTag,
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
+};
+use rl_sim::{Arm, SoldierState};
+
+/// Figure material: the satin enamel plus the marching vertex stage.
+pub type FigureMaterial = ExtendedMaterial<StandardMaterial, Gait>;
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct Gait {
+    /// x: leg swing (radians), y: bob (m).
+    #[uniform(100)]
+    pub gait: Vec4,
+}
+
+impl MaterialExtension for Gait {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://ridgeline_game/figure.wesl".into()
+    }
+
+    // The gait in the depth prepass and the shadow maps as well.
+    fn prepass_vertex_shader() -> ShaderRef {
+        "embedded://ridgeline_game/figure_prepass.wesl".into()
+    }
+}
+
+const TAG_MOVING: u32 = 1 << 16;
+const TAG_QUAD: u32 = 1 << 17;
+
+pub struct UnitsPlugin;
+
+impl Plugin for UnitsPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "figure.wesl");
+        embedded_asset!(app, "figure_prepass.wesl");
+        app.add_plugins(MaterialPlugin::<FigureMaterial>::default());
+        app.add_systems(OnEnter(AppState::Battle), setup)
+            .add_systems(Update, (spawn_new, sync_figures).chain().in_set(GameSet::Sync));
+    }
+}
+
+#[derive(Component)]
+struct Figure(u32);
+
+/// Drawn only in the figures zoom band.
+#[derive(Component)]
+pub struct Hidable;
+
+#[derive(Component)]
+struct ColourParty(u32);
+
+/// A gun, drawn at its captain's position. (battalion, gun index)
+#[derive(Component)]
+struct Gun(u32, u32);
+
+/// Meshes and materials for figures, kept so regiments raised during a
+/// campaign get figures like those there from the start.
+#[derive(Resource)]
+struct FigureKit {
+    enamel: Handle<StandardMaterial>,
+    marching: Handle<FigureMaterial>,
+    foot: [Handle<Mesh>; 2],
+    horse: [Handle<Mesh>; 2],
+    guns: [Handle<Mesh>; 2],
+    flags: [Handle<Mesh>; 2],
+    /// M7: figures in each battalion's own uniform, one mesh per distinct
+    /// uniform and arm, so men of one dress still draw as one batch.
+    dressed: Vec<((rl_sim::custom::Uniform, bool), Handle<Mesh>)>,
+}
+
+impl FigureKit {
+    fn dressed_mesh(&mut self, meshes: &mut Assets<Mesh>, u: rl_sim::custom::Uniform, horse: bool, side: usize) -> Handle<Mesh> {
+        if let Some((_, h)) = self.dressed.iter().find(|(k, _)| *k == (u, horse)) {
+            return h.clone();
+        }
+        let paint = meshes::Uniform::from_sim(&u);
+        let mesh = if horse {
+            meshes.add(meshes::horseman(&paint, [meshes::rgb(92, 62, 40), meshes::rgb(52, 36, 28)][side]))
+        } else {
+            meshes.add(meshes::soldier(&paint))
+        };
+        self.dressed.push(((u, horse), mesh.clone()));
+        mesh
+    }
+}
+
+/// How many soldiers and battalions already have figures.
+#[derive(Resource, Default)]
+struct Spawned {
+    soldiers: usize,
+    bns: usize,
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut fig_materials: ResMut<Assets<FigureMaterial>>,
+) {
+    // Satin enamel: painted metal miniatures.
+    let base = StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.38,
+        reflectance: 0.55,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    };
+    commands.insert_resource(FigureKit {
+        enamel: materials.add(base.clone()),
+        marching: fig_materials.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0) } }),
+        foot: [
+            meshes.add(meshes::soldier(&meshes::Uniform::french_line())),
+            meshes.add(meshes::soldier(&meshes::Uniform::british_line())),
+        ],
+        horse: [
+            meshes.add(meshes::horseman(&meshes::french_hussar(), meshes::rgb(92, 62, 40))),
+            meshes.add(meshes::horseman(&meshes::allied_dragoon(), meshes::rgb(52, 36, 28))),
+        ],
+        guns: [meshes.add(meshes::gun(true)), meshes.add(meshes::gun(false))],
+        flags: [meshes.add(meshes::colours(true)), meshes.add(meshes::colours(false))],
+        dressed: Vec::new(),
+    });
+    commands.insert_resource(Spawned::default());
+}
+
+/// Give figures to every soldier and battalion that has none yet: all of
+/// them on the first frame, then any regiment raised since.
+fn spawn_new(mut commands: Commands, mut kit: ResMut<FigureKit>, mut meshes: ResMut<Assets<Mesh>>, mut done: ResMut<Spawned>, sim: Res<SimRes>, band: Option<Res<crate::bands::ZoomBand>>) {
+    let s = &sim.sim;
+    if done.soldiers == s.soldiers.len() && done.bns == s.bns.len() {
+        return;
+    }
+    // New figures start hidden unless the camera is in close.
+    let vis = if band.is_some_and(|b| b.0.is_some_and(|b| b != crate::bands::Band::Figures)) { Visibility::Hidden } else { Visibility::Inherited };
+    for k in done.soldiers..s.soldiers.len() {
+        let b = &s.bns[s.soldiers.bn[k] as usize];
+        let horse = b.kind == Arm::Cavalry;
+        // M7: dressed sims paint each battalion in its own uniform.
+        let mesh = match s.custom.dressed.then(|| s.custom.uniform(b.id)).flatten() {
+            Some(u) => kit.dressed_mesh(&mut meshes, u, horse, b.side.idx()),
+            None if horse => kit.horse[b.side.idx()].clone(),
+            None => kit.foot[b.side.idx()].clone(),
+        };
+        commands.spawn((Figure(k as u32), Mesh3d(mesh), MeshMaterial3d(kit.marching.clone()), MeshTag::new(0), Transform::default(), Hidable, vis));
+    }
+    for b in &s.bns[done.bns..] {
+        match b.kind {
+            Arm::Infantry => {
+                commands.spawn((Hidable, ColourParty(b.id), Mesh3d(kit.flags[b.side.idx()].clone()), MeshMaterial3d(kit.enamel.clone()), Transform::default(), vis));
+            }
+            Arm::Artillery => {
+                for g in 0..b.slots.companies {
+                    commands.spawn((Hidable, Gun(b.id, g), Mesh3d(kit.guns[b.side.idx()].clone()), MeshMaterial3d(kit.enamel.clone()), Transform::default(), vis));
+                }
+            }
+            Arm::Cavalry => {}
+        }
+    }
+    done.soldiers = s.soldiers.len();
+    done.bns = s.bns.len();
+}
+
+fn facing_rotation(fx: f32, fy: f32) -> Quat {
+    let dir = Vec3::new(fx, 0.0, -fy).normalize_or(Vec3::NEG_Z);
+    Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation
+}
+
+fn sync_figures(
+    s: Res<SimRes>,
+    origin: Res<Origin>,
+    mut figs: Query<(&Figure, &mut Transform, &mut MeshTag), (Without<ColourParty>, Without<Gun>)>,
+    mut flags: Query<(&ColourParty, &mut Transform, &mut Visibility), (Without<Figure>, Without<Gun>)>,
+    mut guns: Query<(&Gun, &mut Transform), (Without<Figure>, Without<ColourParty>)>,
+    mut cost: ResMut<crate::capture::Costs>,
+    band: Option<Res<crate::bands::ZoomBand>>,
+) {
+    // Figures are hidden in the far bands; don't pay to place them.
+    if band.is_some_and(|b| b.0.is_some_and(|b| b != crate::bands::Band::Figures)) {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let alpha = s.alpha();
+    let sim = &s.sim;
+    let w = &sim.world;
+    for (f, mut tr, mut tag) in &mut figs {
+        let k = f.0 as usize;
+        // Men of an aggregate are not on the ground: its block stands for
+        // them. Stragglers are not on the field at all.
+        if sim.bns[sim.soldiers.bn[k] as usize].aggregated || sim.soldiers.state[k] == SoldierState::Gone {
+            tr.set_if_neq(Transform::from_scale(Vec3::ZERO));
+            continue;
+        }
+        let (ax, ay) = s.prev.get(k).unwrap_or(&sim.soldiers.pos[k]).to_f32();
+        let (bx, by) = sim.soldiers.pos[k].to_f32();
+        let (x, y) = (ax + (bx - ax) * alpha, ay + (by - ay) * alpha);
+        let (fx, fy) = sim.soldiers.facing[k].to_f32();
+        if sim.soldiers.state[k] == SoldierState::Down {
+            // Fallen: laid on his back across his last facing.
+            // Only write what changed, so still figures cost no transform work.
+            tr.set_if_neq(Transform {
+                translation: to3(&origin, x, y, w.height_f32(x, y) + 0.12),
+                rotation: facing_rotation(fx, fy) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                scale: Vec3::ONE,
+            });
+            tag.set_if_neq(MeshTag::new(k as u32 & 0xffff));
+            continue;
+        }
+        let moving = (bx - ax).abs() + (by - ay).abs() > 0.02 && !s.paused;
+        let quad = sim.bns[sim.soldiers.bn[k] as usize].kind == Arm::Cavalry;
+        let bits = (k as u32 & 0xffff) | if moving { TAG_MOVING } else { 0 } | if quad { TAG_QUAD } else { 0 };
+        tag.set_if_neq(MeshTag::new(bits));
+        tr.set_if_neq(Transform { translation: to3(&origin, x, y, w.height_f32(x, y)), rotation: facing_rotation(fx, fy), scale: Vec3::ONE });
+    }
+    for (c, mut tr, mut vis) in &mut flags {
+        let b = &sim.bns[c.0 as usize];
+        let (x, y) = b.pos.to_f32();
+        let (fx, fy) = b.facing.to_f32();
+        tr.translation = to3(&origin, x, y, w.height_f32(x, y));
+        tr.rotation = facing_rotation(fx, fy);
+        // Colours go down with a broken battalion, and are cased on the march.
+        *vis = if b.alive == 0 || b.aggregated { Visibility::Hidden } else { Visibility::Inherited };
+    }
+    for (g, mut tr) in &mut guns {
+        let b = &sim.bns[g.0 as usize];
+        if b.aggregated {
+            tr.scale = Vec3::ZERO;
+            continue;
+        }
+        tr.scale = Vec3::ONE;
+        let captain = (b.first + g.1 * b.slots.per_company) as usize;
+        let (x, y) = sim.soldiers.pos[captain].to_f32();
+        let (fx, fy) = b.facing.to_f32();
+        // The gun stands two metres ahead of its captain.
+        let (gx, gy) = (x + fx * 2.0, y + fy * 2.0);
+        // Recoil: it jumps back for a moment after firing.
+        let since = sim.tick.saturating_sub(sim.soldiers.fired[captain]) as f32 + alpha;
+        let kick = if sim.soldiers.fired[captain] != u64::MAX && since < 4.0 { (1.0 - since / 4.0) * 0.8 } else { 0.0 };
+        tr.translation = to3(&origin, gx - fx * kick, gy - fy * kick, w.height_f32(gx, gy));
+        tr.rotation = facing_rotation(fx, fy);
+    }
+    cost.figures += t0.elapsed().as_secs_f64();
+}

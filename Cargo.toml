@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/rl_core", "crates/rl_rules", "crates/rl_world", "crates/rl_sim", "crates/rl_game", "crates/rl_cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+fixed = "1.31"
+bevy = "0.20.1"
+rl_core = { path = "crates/rl_core" }
+rl_rules = { path = "crates/rl_rules" }
+rl_world = { path = "crates/rl_world" }
+rl_sim = { path = "crates/rl_sim" }
+
+# Bevy is slow in debug; optimise dependencies even in dev builds.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

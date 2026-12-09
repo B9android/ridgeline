@@ -1,0 +1,634 @@
+//! Headless Ridgeline: world previews, runs, determinism checks, benchmarks.
+
+use rl_sim::{Formation, Side, Sim, scenario};
+use rl_world::{Ground, World, WorldParams};
+use std::sync::Arc;
+use std::time::Instant;
+
+fn arg(args: &[String], name: &str, default: i64) -> i64 {
+    args.windows(2).find(|w| w[0] == name).and_then(|w| w[1].parse().ok()).unwrap_or(default)
+}
+
+fn params(args: &[String]) -> WorldParams {
+    WorldParams { seed: arg(args, "--seed", 1809) as u64, size_m: arg(args, "--size", 12_288), spacing_m: 16 }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("world") => world(&args),
+        Some("run") => run(&args),
+        Some("determinism") => determinism(&args),
+        Some("bench") => bench(&args),
+        Some("duel") => duel(&args),
+        Some("arms") => arms(&args),
+        Some("assault") => assault(&args),
+        Some("march") => march(&args),
+        Some("meeting") => meeting(&args),
+        Some("paths") => paths(&args),
+        Some("campaign") => campaign(&args),
+        Some("oob") => oob(&args),
+        Some("replay") => replay(&args),
+        _ => {
+            eprintln!(
+                "usage: ridgeline <command> [--seed N] [--size M]\n\
+                 \x20 world [--out map.ppm] [--px M]  generate the island, list it, write a preview (M metres a pixel)\n\
+                 \x20 run [--ticks N]         run the skeleton scenario headless and print the state hash\n\
+                 \x20 determinism             twin runs and a log replay must hash equal\n\
+                 \x20 march [--divisions N]  M5: a corps marches by road and deploys; prints the hours\n\
+                 \x20 meeting [--hours H]    M5: two corps meet on the road; prints how the battle grows\n\
+                 \x20 paths [--seeds N] [--minutes M]  M6/S2: doctrine paths fight to a decision or dusk; who wins, and how\n\
+                 \x20 campaign [--french P] [--allied P] [--days D] [--divisions N] [--corps N] [--save F] [--load F]  M6/M9: a campaign (P: fire, shock, guns)\n\
+                 \x20 oob new [--out F] | check F | fight F [--save S]  M7: write, check or fight an order of battle\n\
+                 \x20 replay F [--every MIN]  M7: play a save back, with keyframes; checks the hash at the end\n\
+                 \x20 bench [--men N]         ticks per second (with --men: the battle, reserves up to N men)"
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+fn world(args: &[String]) {
+    let t = Instant::now();
+    let w = World::generate(params(args));
+    let land = w.height_cm.iter().filter(|&&h| h > 0).count();
+    println!(
+        "{} x {} samples, {:.0}% land ({} km²), highest {:.0} m, {} settlements, {} roads, {} tracks ({} ms)",
+        w.n,
+        w.n,
+        100.0 * land as f64 / (w.n * w.n) as f64,
+        w.land_km2(),
+        *w.height_cm.iter().max().unwrap() as f64 / 100.0,
+        w.settlements.len(),
+        w.roads.len(),
+        w.tracks.len(),
+        t.elapsed().as_millis()
+    );
+    let widest = w.rivers.iter().flat_map(|r| r.pts.iter().map(|p| p.w)).max().unwrap_or(0);
+    println!(
+        "  {} rivers (widest {} m), {} lakes, {} bridges, {} fords, {} forts, {} buildings, {} farms, {} herds",
+        w.rivers.len(),
+        widest,
+        w.lakes.len(),
+        w.bridges.len(),
+        w.fords.len(),
+        w.forts.len(),
+        w.buildings.len(),
+        w.farms.len(),
+        w.herds.len()
+    );
+    let mut cover: Vec<(usize, Ground)> = Ground::ALL.iter().map(|&g| (w.ground.iter().filter(|&&x| x == g).count(), g)).collect();
+    cover.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let land_cells = w.ground.iter().filter(|g| **g != Ground::Sea).count().max(1);
+    let line: Vec<String> = cover.iter().filter(|c| c.1 != Ground::Sea && c.0 > 0).map(|(c, g)| format!("{} {:.1}%", g.name(), 100.0 * *c as f64 / land_cells as f64)).collect();
+    println!("  land cover: {}", line.join(", "));
+    for (i, s) in w.settlements.iter().enumerate() {
+        let (x, y) = s.pos.to_f32();
+        let kind = if s.city { "city" } else { ["town", "village", "hamlet"][s.rank as usize] };
+        let houses = w.buildings.iter().filter(|b| b.settlement == i as u16).count();
+        let tags = [(s.port, " port"), (s.river, " river"), (s.fortified, " fortified")].iter().filter(|t| t.0).map(|t| t.1).collect::<String>();
+        println!("  {:<14} {:>5} m E {:>5} m N  {:<7} {:>4} buildings{}", s.name, x as i32, y as i32, kind, houses, tags);
+    }
+    let out = args.windows(2).find(|a| a[0] == "--out").map(|a| a[1].clone()).unwrap_or("map.ppm".into());
+    // Metres per pixel (default: one pixel per sample).
+    let px = arg(args, "--px", w.params.spacing_m).max(1);
+    let side = (w.size_m() / px) as usize;
+    let mut rgb = vec![0u8; side * side * 3];
+    for row in 0..side {
+        for col in 0..side {
+            let (x, y) = (col as i64 * px, (side - 1 - row) as i64 * px);
+            let g = w.ground_at_m(x, y);
+            let h = w.height_cm_at(x * 100, y * 100);
+            let s = ((h.max(0) as f32 / 60_000.0).min(1.0) * 90.0) as i32;
+            let c: [i32; 3] = match g {
+                Ground::Sea => [32, 62, 118],
+                Ground::River => [52, 104, 190],
+                Ground::Lake => [48, 92, 170],
+                Ground::Beach => [220, 208, 160],
+                Ground::Grass => [96 + s, 146 + s / 2, 66],
+                Ground::Field => [196, 178, 100],
+                Ground::Pasture => [128, 168, 82],
+                Ground::Orchard => [88, 138, 58],
+                Ground::Forest => [34 + s / 3, 88 + s / 3, 44],
+                Ground::Swamp => [62, 92, 72],
+                Ground::Marsh => [110, 128, 104],
+                Ground::Heath => [150, 128, 104],
+                Ground::Alpine => [176, 178, 162],
+                Ground::Rock => [104 + s / 2, 98 + s / 2, 92 + s / 2],
+                Ground::Road => [124, 84, 44],
+                Ground::Town => [178, 160, 140],
+                Ground::Bridge => [70, 50, 40],
+                Ground::Ford => [120, 160, 200],
+                Ground::Fort => [90, 80, 70],
+            };
+            // Hillshade from the north-west.
+            let hx = w.height_cm_at((x + px) * 100, y * 100) - w.height_cm_at((x - px) * 100, y * 100);
+            let hy = w.height_cm_at(x * 100, (y + px) * 100) - w.height_cm_at(x * 100, (y - px) * 100);
+            let shade = if g.is_water() { 0 } else { ((hy - hx) * 40 / (px * 100 * 2)).clamp(-60, 60) as i32 };
+            let k = (row * side + col) * 3;
+            for c3 in 0..3 {
+                rgb[k + c3] = (c[c3] + shade).clamp(0, 255) as u8;
+            }
+        }
+    }
+    let mut put = |x: i64, y: i64, c: [u8; 3]| {
+        let (col, row) = (x / px, side as i64 - 1 - y / px);
+        if col >= 0 && row >= 0 && (col as usize) < side && (row as usize) < side {
+            let k = (row as usize * side + col as usize) * 3;
+            rgb[k..k + 3].copy_from_slice(&c);
+        }
+    };
+    for b in &w.buildings {
+        let (x, y) = (b.x_dm as i64 / 10, b.y_dm as i64 / 10);
+        let c = match b.kind {
+            rl_world::BuildingKind::Church | rl_world::BuildingKind::Cathedral => [240, 240, 240],
+            _ => [150, 48, 40],
+        };
+        let r = ((b.half_l_dm.max(b.half_w_dm) as i64 / 10) / px).max(0);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                put(x + dx * px, y + dy * px, c);
+            }
+        }
+    }
+    for b in &w.bridges {
+        put(b.x as i64, b.y as i64, [20, 20, 20]);
+    }
+    for h in &w.herds {
+        put(h.x as i64, h.y as i64, [250, 250, 235]);
+    }
+    let mut img = format!("P6 {side} {side} 255\n").into_bytes();
+    img.extend_from_slice(&rgb);
+    std::fs::write(&out, img).expect("write preview");
+    println!("wrote {out}");
+}
+
+fn run(args: &[String]) {
+    let ticks = arg(args, "--ticks", 2_400) as u64;
+    let mut sim = scenario::skeleton_world(params(args));
+    for _ in 0..ticks {
+        sim.step();
+    }
+    let s = sim.time_of_day_s();
+    println!("{} ticks, clock {:02}:{:02}, hash {:016x}", sim.tick, s / 3600, s / 60 % 60, sim.hash());
+    for b in &sim.bns {
+        let (x, y) = b.pos.to_f32();
+        println!("  {:<14} {:<7} at {:>6.0} {:>6.0}  cohesion {:.2}", b.name, b.formation.name(), x, y, b.cohesion.to_num::<f32>());
+    }
+    for w in &sim.works {
+        println!("  {:?} {:<8} {:>3.0}% built", w.side, w.kind.name(), w.progress().to_num::<f32>() * 100.0);
+    }
+}
+
+fn determinism(args: &[String]) {
+    let w = Arc::new(World::generate(params(args)));
+    let ticks = arg(args, "--ticks", 2_400) as u64;
+    let go = |w: Arc<World>| {
+        let mut sim = scenario::skeleton(w);
+        for t in 0..ticks {
+            if t == ticks / 3 {
+                sim.apply(rl_sim::Command::SetFormation { bn: 0, formation: rl_sim::Formation::Line }).expect("valid");
+            }
+            sim.step();
+        }
+        sim
+    };
+    let a = go(w.clone());
+    let b = go(w.clone());
+    let r = Sim::replay(scenario::skeleton(w), &a.log, ticks);
+    println!("twin A {:016x}\ntwin B {:016x}\nreplay {:016x}", a.hash(), b.hash(), r.hash());
+    if a.hash() == b.hash() && a.hash() == r.hash() {
+        println!("determinism: OK");
+    } else {
+        println!("determinism: MISMATCH");
+        std::process::exit(1);
+    }
+}
+
+fn bench(args: &[String]) {
+    // `--men N`: the full battle with reserves up to N men, the general attacking.
+    let men = arg(args, "--men", 0);
+    let mut sim = if men > 0 {
+        scenario::grand_battle(Arc::new(World::generate(params(args))), true, men as u32)
+    } else {
+        scenario::skeleton_world(params(args))
+    };
+    let n = arg(args, "--ticks", 4_000);
+    let t = Instant::now();
+    for _ in 0..n {
+        sim.step();
+    }
+    let secs = t.elapsed().as_secs_f64();
+    println!("{} soldiers, {} ticks in {:.2} s = {:.0} ticks/s ({:.0}x real time)", sim.soldiers.len(), n, secs, n as f64 / secs, n as f64 / secs / 4.0);
+}
+
+fn formation_arg(args: &[String], name: &str, default: Formation) -> Formation {
+    match args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str()) {
+        Some("line") => Formation::Line,
+        Some("column") => Formation::Column,
+        Some("square") => Formation::Square,
+        _ => default,
+    }
+}
+
+/// M1 exit measurement: how often each side holds the field.
+fn duel(args: &[String]) {
+    let w = Arc::new(World::generate(WorldParams { size_m: arg(args, "--size", 6_144), ..params(args) }));
+    let (fa, fb) = (formation_arg(args, "--a", Formation::Line), formation_arg(args, "--b", Formation::Column));
+    let (seeds, gap) = (arg(args, "--seeds", 100) as u64, arg(args, "--gap", 100));
+    let (mut a, mut b, mut none) = (0, 0, 0);
+    let (mut secs, mut loss_a, mut loss_b) = (0i64, 0u32, 0u32);
+    for seed in 0..seeds {
+        let mut sim = scenario::duel(w.clone(), seed, fa, fb, gap, args.iter().any(|a| a == "--assault"));
+        match scenario::fight(&mut sim, 1800) {
+            Some(Side::French) => a += 1,
+            Some(Side::Allied) => b += 1,
+            None => none += 1,
+        }
+        secs += sim.tick as i64 / rl_sim::TICKS_PER_SEC;
+        loss_a += 600 - sim.standing(Side::French);
+        loss_b += 600 - sim.standing(Side::Allied);
+    }
+    let n = seeds.max(1) as f64;
+    println!(
+        "{} vs {} at {gap} m over {seeds} seeds: {} wins {:.0}%, {} wins {:.0}%, undecided {:.0}%",
+        fa.name(), fb.name(), fa.name(), 100.0 * a as f64 / n, fb.name(), 100.0 * b as f64 / n, 100.0 * none as f64 / n
+    );
+    println!(
+        "  mean {:.0} s to decide; mean losses {:.0} ({}) and {:.0} ({})",
+        secs as f64 / n, loss_a as f64 / n, fa.name(), loss_b as f64 / n, fb.name()
+    );
+}
+
+/// M2 exit measurement: guns and cavalry against line, column and square.
+fn arms(args: &[String]) {
+    let w = Arc::new(World::generate(WorldParams { size_m: arg(args, "--size", 6_144), ..params(args) }));
+    let seeds = arg(args, "--seeds", 100) as u64;
+    let n = seeds.max(1) as f64;
+    for f in [Formation::Line, Formation::Column, Formation::Square] {
+        let (mut routed, mut lost, mut balls) = (0, 0u32, 0u64);
+        for seed in 0..seeds {
+            let mut sim = scenario::guns_vs(w.clone(), seed, f, 500);
+            scenario::fight(&mut sim, 900);
+            routed += sim.side_broken(Side::French) as u32;
+            lost += 600 - sim.standing(Side::French);
+            balls += sim.shots[Side::Allied.idx()];
+        }
+        println!(
+            "guns at 500 m vs {:<6}: routed in {:>3.0}% of seeds within 15 min; {:.0} men lost, {:.2} per ball",
+            f.name(), 100.0 * routed as f64 / n, lost as f64 / n, lost as f64 / balls.max(1) as f64
+        );
+    }
+    for f in [Formation::Line, Formation::Column, Formation::Square] {
+        let mut held = 0;
+        for seed in 0..seeds {
+            let mut sim = scenario::cavalry_vs(w.clone(), seed, f);
+            held += (scenario::fight(&mut sim, 600) != Some(Side::Allied)) as u32;
+        }
+        println!("cavalry charge vs {:<6}: infantry holds in {:>3.0}% of seeds", f.name(), 100.0 * held as f64 / n);
+    }
+}
+
+/// M3 exit measurement: a brigade attacked by twice its number.
+fn assault(args: &[String]) {
+    let w = Arc::new(World::generate(WorldParams { size_m: arg(args, "--size", 6_144), ..params(args) }));
+    let seeds = arg(args, "--seeds", 50) as u64;
+    for dug_in in [true, false] {
+        let (mut held, mut couriers, mut lost) = (0, 0u64, 0u64);
+        for seed in 0..seeds {
+            let mut sim = scenario::assault_on_works(w.clone(), seed, dug_in);
+            held += scenario::defenders_hold(&mut sim, 2400) as u32;
+            couriers += sim.delivered;
+            lost += sim.captured;
+        }
+        println!(
+            "{}: defenders hold in {:.0}% of {seeds} seeds ({:.1} couriers delivered, {:.2} taken per battle)",
+            if dug_in { "dug in " } else { "in open" },
+            100.0 * held as f64 / seeds as f64,
+            couriers as f64 / seeds as f64,
+            lost as f64 / seeds as f64
+        );
+    }
+}
+
+/// M5 exit measurement: a corps on one road, and how long it takes to deploy.
+fn march(args: &[String]) {
+    let world = Arc::new(World::generate(params(args)));
+    let divisions = arg(args, "--divisions", 4) as u32;
+    let mut cm = scenario::corps_march(world, divisions);
+    let men = cm.sim.soldiers.len();
+    let t = Instant::now();
+    let (head, all) = scenario::run_corps_march(&mut cm, 16);
+    let km = cm.column_m.to_num::<f64>() / 1000.0;
+    println!(
+        "corps of {} units, {men} men: column {km:.1} km on the road ({:.1} km for 25,000 men, before baggage)",
+        cm.sim.bns.len(),
+        km * 25_000.0 / men as f64,
+    );
+    println!("road {:.1} km; head arrives after {:.1} h; whole corps formed after {}",
+        cm.road_m.to_num::<f64>() / 1000.0,
+        head.unwrap_or(f64::NAN),
+        all.map_or("never (16 h cap)".to_string(), |h| format!("{h:.1} h: deploying took {:.1} h after the head arrived", h - head.unwrap_or(0.0))));
+    if all.is_none() || args.iter().any(|a| a == "--verbose") {
+        for (i, b) in cm.sim.bns.iter().enumerate() {
+            println!(
+                "  {:<22} agg {} road {:?} dest {:?} arrive {} changing {:?} pos {:?}",
+                b.name,
+                b.aggregated,
+                cm.sim.road_left(i).map(|l| l.to_num::<i64>()),
+                b.dest.map(|d| d.dist(b.pos).to_num::<i64>()),
+                b.arrive.is_some(),
+                b.changing.map(|c| c.1),
+                b.pos.to_f32()
+            );
+        }
+    }
+    println!("simulated in {:.1} s", t.elapsed().as_secs_f64());
+}
+
+/// Two corps march toward each other; report the battle as it grows.
+fn meeting(args: &[String]) {
+    let world = Arc::new(World::generate(params(args)));
+    let mut sim = scenario::meeting(world, arg(args, "--divisions", 2) as u32);
+    let hours = arg(args, "--hours", 6);
+    let t = Instant::now();
+    for h in 1..=hours * 2 {
+        for _ in 0..1800 * rl_sim::TICKS_PER_SEC {
+            sim.step();
+        }
+        let count = |side: Side, f: &dyn Fn(&rl_sim::Battalion) -> bool| sim.bns.iter().filter(|b| b.side == side && f(b)).count();
+        println!(
+            "{:>4.1} h  French: {:>2} on road, {:>2} resolved, {:>5} standing | Allied: {:>2} on road, {:>2} resolved, {:>5} standing | shots {} / {}",
+            h as f64 / 2.0,
+            count(Side::French, &|b| b.road.is_some()),
+            count(Side::French, &|b| !b.aggregated),
+            sim.bns.iter().filter(|b| b.side == Side::French).map(|b| b.alive).sum::<u32>(),
+            count(Side::Allied, &|b| b.road.is_some()),
+            count(Side::Allied, &|b| !b.aggregated),
+            sim.bns.iter().filter(|b| b.side == Side::Allied).map(|b| b.alive).sum::<u32>(),
+            sim.shots[0],
+            sim.shots[1],
+        );
+    }
+    println!("simulated in {:.1} s", t.elapsed().as_secs_f64());
+}
+
+fn paths(args: &[String]) {
+    use rl_sim::campaign::Path;
+    let seeds = arg(args, "--seeds", 50) as u64;
+    // S2: a duel runs to a decision or dusk; this is only a safety cap.
+    let minutes = arg(args, "--minutes", 12 * 60);
+    let world = Arc::new(World::generate(params(args)));
+    let t = Instant::now();
+    let stats = scenario::path_round_robin(world, seeds, minutes * 60);
+    println!("{seeds} seeds per pairing, sides alternate, fought to a decision or dusk ({} s)", t.elapsed().as_secs());
+    println!(
+        "{:<6} {:>6} {:>6} {:>6} | {:>9} {:>9} {:>11} {:>11} | per game: {:>7} {:>7} {:>6}",
+        "path", "games", "won", "lost", "musketry", "artillery", "shock routs", "fire routs", "musket", "guns", "shocks"
+    );
+    for p in Path::ALL {
+        let s = &stats[p as usize];
+        let kills = (s.musket + s.guns).max(1) as f64;
+        let routs = (s.routs_shock + s.routs_fire).max(1) as f64;
+        println!(
+            "{:<6} {:>6} {:>6} {:>6} | {:>8.0}% {:>8.0}% {:>10.0}% {:>10.0}% |           {:>7.0} {:>7.0} {:>6.1}",
+            p.name(),
+            s.games,
+            s.won,
+            s.lost,
+            100.0 * s.musket as f64 / kills,
+            100.0 * s.guns as f64 / kills,
+            100.0 * s.routs_shock as f64 / routs,
+            100.0 * s.routs_fire as f64 / routs,
+            s.musket as f64 / s.games.max(1) as f64,
+            s.guns as f64 / s.games.max(1) as f64,
+            s.routs_shock as f64 / s.games.max(1) as f64,
+        );
+    }
+    for (a, b, wa, wb, n) in scenario::pairings(&stats) {
+        println!("  {a} vs {b}: {wa}-{wb} ({} drawn)", n - wa - wb);
+    }
+}
+
+fn campaign(args: &[String]) {
+    use rl_sim::campaign::Path;
+    use rl_sim::save::Save;
+    let word = |name: &str, d: &str| args.windows(2).find(|w| w[0] == name).map_or(d.to_string(), |w| w[1].clone());
+    let world_params = params(args);
+    let (mut sim, args_used) = if let Some(path) = args.windows(2).find(|w| w[0] == "--load").map(|w| w[1].clone()) {
+        let text = std::fs::read_to_string(&path).expect("read save");
+        let save = Save::from_text(&text).expect("parse save");
+        let world = Arc::new(World::generate(WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 }));
+        let t = Instant::now();
+        let sim = scenario::load(world, &save).expect("load save");
+        let ok = sim.hash() == save.hash;
+        println!("loaded {path}: replayed {} commands to tick {} in {} ms; hash {}", save.log.len(), sim.tick, t.elapsed().as_millis(), if ok { "matches" } else { "DIFFERS" });
+        (sim, save.args)
+    } else {
+        let fr = Path::parse(&word("--french", "shock")).expect("path: fire, shock or guns");
+        let al = Path::parse(&word("--allied", "fire")).expect("path: fire, shock or guns");
+        let world = Arc::new(World::generate(world_params));
+        let corps = arg(args, "--corps", 1) as u32;
+        let sim =
+            scenario::campaign_corps(world, [fr, al], arg(args, "--divisions", 2) as u32, corps);
+        let mut used = vec![
+            fr.name().to_string(),
+            al.name().to_string(),
+            arg(args, "--divisions", 2).to_string(),
+        ];
+        if corps > 1 {
+            used.push(format!("corps={corps}"));
+        }
+        (sim, used)
+    };
+    let days = arg(args, "--days", 7) as u64;
+    let end = sim.tick + days * 24 * rl_sim::campaign::HOUR;
+    let t = Instant::now();
+    let mut day = sim.tick / (24 * rl_sim::campaign::HOUR);
+    let every_h = arg(args, "--every", 24) as u64;
+    while sim.tick < end {
+        sim.step();
+        let d = sim.tick / (every_h * rl_sim::campaign::HOUR);
+        if d != day {
+            day = d;
+            print_campaign_day(&sim, d);
+            use std::io::Write as _;
+            let _ = std::io::stdout().flush();
+        }
+    }
+    println!("{days} days in {:.1} s; hash {:016x}", t.elapsed().as_secs_f64(), sim.hash());
+    if let Some(path) = args.windows(2).find(|w| w[0] == "--save").map(|w| w[1].clone()) {
+        let save = Save {
+            scenario: "campaign".into(),
+            args: args_used,
+            world_seed: sim.world.params.seed,
+            world_size_m: sim.world.params.size_m,
+            tick: sim.tick,
+            hash: sim.hash(),
+            log: sim.log.clone(),
+        };
+        std::fs::write(&path, save.to_text()).expect("write save");
+        println!("saved to {path}");
+    }
+}
+
+fn print_campaign_day(sim: &Sim, d: u64) {
+    let c = sim.campaign.as_ref().expect("campaign");
+    print!("t {:.0} h:", sim.tick as f64 / rl_sim::campaign::HOUR as f64);
+    let _ = d;
+    for s in Side::BOTH {
+        let i = s.idx();
+        let men: u32 = sim.bns.iter().filter(|b| b.side == s).map(|b| b.alive).sum();
+        let p = c.purse[i];
+        print!(
+            "  {} {} men, {} towns, {} raised, {} doctrines, {} straggled, purse {}r/{}m/{}p |",
+            ["French", "Allied"][i],
+            men,
+            c.towns_held(s),
+            c.raised[i],
+            sim.armies[i].loadout.picked.len(),
+            c.stragglers[i],
+            p.recruits,
+            p.money,
+            p.points
+        );
+    }
+    println!();
+    if std::env::var("RL_VERBOSE").is_ok() {
+        for m in &c.marshals {
+            let centre = sim.army_centre(m.side).map(|p| p.to_f32());
+            let obj = m.objective.map(|t| (c.towns[t as usize].name.clone(), c.towns[t as usize].pos.to_f32()));
+            let roads = sim.bns.iter().filter(|b| b.side == m.side && b.road.is_some()).count();
+            let moving = sim.bns.iter().filter(|b| b.side == m.side && b.dest.is_some()).count();
+            let agg = sim.bns.iter().filter(|b| b.side == m.side && b.aggregated).count();
+            println!("   {:?} centre {:?} objective {:?} fighting {} | road {} moving {} aggregated {}", m.side, centre, obj, m.fighting, roads, moving, agg);
+        }
+        for t in &c.towns {
+            print!(" {}:{}{:?}", t.name, t.rank, t.owner.map(|s| s.idx()));
+        }
+        println!();
+    }
+}
+
+/// M7: orders of battle. `new` writes an example for the world seed,
+/// `check` validates and describes a file, `fight` fights it headless.
+fn oob(args: &[String]) {
+    use rl_sim::oob::{self, Oob};
+    use rl_sim::save::Save;
+    let word = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
+    let read = |path: &str| -> Oob {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+            eprintln!("{path}: {e}");
+            std::process::exit(1)
+        });
+        Oob::parse(&text).unwrap_or_else(|e| {
+            eprintln!("{path}: {e}");
+            std::process::exit(1)
+        })
+    };
+    let wp = params(args);
+    match args.get(2).map(String::as_str) {
+        Some("new") => {
+            let text = Oob::example(wp.seed).to_text();
+            match word("--out") {
+                Some(path) => {
+                    std::fs::write(&path, &text).expect("write");
+                    println!("wrote {path}");
+                }
+                None => print!("{text}"),
+            }
+        }
+        Some("check") => {
+            let path = args.get(3).expect("oob check FILE");
+            let o = read(path);
+            println!("{path}: valid");
+            print!("{}", oob::describe(&o, wp.seed));
+        }
+        Some("fight") => {
+            let path = args.get(3).expect("oob fight FILE");
+            let o = read(path);
+            let world = Arc::new(World::generate(wp));
+            let mut sim = oob::battle(world, &o, wp.seed);
+            let t = Instant::now();
+            let v = oob::fight(&mut sim, arg(args, "--hours", 16) * 3600);
+            let names = [o.armies[0].name.as_str(), o.armies[1].name.as_str()];
+            match v {
+                Some(v) => match (v.winner(), v.cause) {
+                    (Some(w), Some(c)) => println!(
+                        "{} has the field after {} min: {} {} (will {} to {})",
+                        names[w.idx()],
+                        (v.ended - v.began) / 240,
+                        names[w.foe().idx()],
+                        c.name(),
+                        v.will[w.idx()],
+                        v.will[w.foe().idx()]
+                    ),
+                    _ => println!("undecided after {} min", (v.ended - v.began) / 240),
+                },
+                None => println!("no decision within the time allowed"),
+            }
+            let lost = |s: Side| sim.bns.iter().filter(|b| b.side == s).map(|b| b.men - b.alive).sum::<u32>();
+            println!(
+                "losses: {} {}, {} {}; struck by their own side in the smoke: {} and {} ({:.1} s)",
+                names[0],
+                lost(Side::French),
+                names[1],
+                lost(Side::Allied),
+                sim.custom.friendly_hits[0],
+                sim.custom.friendly_hits[1],
+                t.elapsed().as_secs_f64()
+            );
+            if let Some(path) = word("--save") {
+                let save = Save {
+                    scenario: "oob".into(),
+                    args: vec![o.to_arg()],
+                    world_seed: sim.world.params.seed,
+                    world_size_m: sim.world.params.size_m,
+                    tick: sim.tick,
+                    hash: sim.hash(),
+                    log: sim.log.clone(),
+                };
+                std::fs::write(&path, save.to_text()).expect("write save");
+                println!("saved to {path} (hash {:016x})", sim.hash());
+            }
+        }
+        _ => {
+            eprintln!("usage: ridgeline oob new [--out F] | check F | fight F [--hours H] [--save S]");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// M7: play a save back from its scenario and command log, keeping a
+/// keyframe every few minutes; seek back to the middle and play forward
+/// again; the hash at the end must match the save's both times.
+fn replay(args: &[String]) {
+    use rl_sim::replay::Replay;
+    use rl_sim::save::Save;
+    let path = args.get(2).expect("replay FILE");
+    let text = std::fs::read_to_string(path).expect("read save");
+    let save = Save::from_text(&text).expect("parse save");
+    let world = Arc::new(World::generate(WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 }));
+    let every = arg(args, "--every", 10) as u64;
+    let t = Instant::now();
+    let mut r = Replay::new(world, &save, every * 60).expect("the save's scenario");
+    r.seek(save.tick);
+    let first = r.sim.hash();
+    let played = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    r.seek(save.tick / 2);
+    let mid = t.elapsed().as_secs_f64();
+    r.seek(save.tick);
+    let second = r.sim.hash();
+    println!(
+        "{path}: {} ticks in {played:.1} s with {} keyframes; seek to the middle {:.2} s; hash {} then {}",
+        save.tick,
+        r.keyframes(),
+        mid,
+        if first == save.hash { "matches" } else { "DIFFERS" },
+        if second == save.hash { "matches" } else { "DIFFERS" }
+    );
+    if first != save.hash || second != save.hash {
+        std::process::exit(1);
+    }
+}

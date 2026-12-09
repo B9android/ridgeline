@@ -1,0 +1,7 @@
+[package]
+name = "rl_rules"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rl_core.workspace = true

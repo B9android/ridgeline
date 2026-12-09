@@ -1,0 +1,851 @@
+//! The main menu, shown when the game starts with no arguments: continue
+//! the last game, begin a campaign or a single battle, load a save, quit.
+//!
+//! The campaign page is where an army is first raised: the island (seed and
+//! size), your school of war and the enemy marshal's, the size of each
+//! corps and the weather, with the island surveyed on the right as you
+//! choose. Starting writes the same [`Launch`] the command line would and
+//! enters `Loading`, so the menu and the command line build identical games.
+
+use crate::{
+    AppState, Launch,
+    hud::{
+        HudFonts,
+        papermap::{self, Style},
+        theme::*,
+        widgets::{PaperButton, button, button_with, choices, heading},
+    },
+    saves,
+};
+use bevy::{
+    asset::RenderAssetUsages,
+    picking::events::PointerClick,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+use rl_sim::campaign::Path;
+use rl_world::{World, WorldParams};
+
+pub struct MenuPlugin;
+
+impl Plugin for MenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Model>()
+            .add_systems(
+                OnEnter(AppState::Menu),
+                (
+                    crate::hud::theme::load_fonts.run_if(not(resource_exists::<HudFonts>)),
+                    setup,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, (rebuild, survey).run_if(in_state(AppState::Menu)))
+            .add_observer(on_click);
+    }
+}
+
+/// Island sizes offered: (label, metres).
+pub const SIZES: [(&str, i64); 3] = [
+    ("Small, 8 km", 8_192),
+    ("Standard, 12 km", 12_288),
+    ("Large, 16 km", 16_384),
+];
+/// Skies offered: (label, `--weather` value; None = the scenario's own).
+const SKIES: [(&str, Option<&str>); 6] = [
+    ("As the season brings", None),
+    ("Fair", Some("clear")),
+    ("Overcast", Some("overcast")),
+    ("Rain", Some("rain")),
+    ("Snow", Some("snow")),
+    ("Fog", Some("fog")),
+];
+const BATTLES: [(&str, &str); 2] = [
+    (
+        "Battle on the ridge",
+        "Two small armies face each other across the island's battle site. Yours is the French: four battalions, a regiment of horse and a battery.",
+    ),
+    (
+        "Meeting on the road",
+        "Two corps leave towns at either end of the longest road and meet somewhere between. Hours of marching first: try x512 time.",
+    ),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Title,
+    Campaign,
+    Battle,
+    Load,
+}
+
+/// What the menu shows and what the player has chosen so far.
+#[derive(Resource)]
+struct Model {
+    page: Page,
+    seed: u64,
+    size: usize,
+    path: usize,
+    /// The enemy marshal's path; 3 = chosen at random.
+    enemy: usize,
+    divisions: u32,
+    corps: u32,
+    sky: usize,
+    battle: usize,
+    auto: bool,
+    saves: Vec<saves::SaveInfo>,
+    /// The save list's first row shown.
+    scroll: usize,
+}
+
+impl Default for Model {
+    fn default() -> Model {
+        Model {
+            page: Page::Title,
+            seed: random_seed(),
+            size: 1,
+            path: 1,
+            enemy: 3,
+            divisions: 2,
+            corps: 1,
+            sky: 0,
+            battle: 0,
+            auto: false,
+            saves: vec![],
+            scroll: 0,
+        }
+    }
+}
+
+fn random_seed() -> u64 {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(1809);
+    (t as u64 ^ (t >> 64) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) % 100_000
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+enum Act {
+    Page(Page),
+    Continue,
+    Quit,
+    SeedStep(i64),
+    SeedRandom,
+    Size(usize),
+    Path(usize),
+    Enemy(usize),
+    Divisions(u32),
+    Corps(u32),
+    Sky(usize),
+    Battle(usize),
+    Auto(bool),
+    Begin,
+    Load(usize),
+    Scroll(i32),
+}
+
+#[derive(Component)]
+struct PageRoot;
+#[derive(Component)]
+struct SurveyImage;
+#[derive(Component)]
+struct SurveyNote;
+
+/// The island being surveyed for the preview.
+#[derive(Resource)]
+struct Survey {
+    image: Handle<Image>,
+    shown: Option<(u64, i64)>,
+    task: Option<((u64, i64), Task<Vec<u8>>)>,
+}
+
+const PREVIEW: usize = 640;
+
+fn setup(
+    mut commands: Commands,
+    fonts: Res<HudFonts>,
+    mut model: ResMut<Model>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    model.saves = saves::list();
+    model.page = Page::Title;
+    let mut img = Image::new_fill(
+        Extent3d {
+            width: PREVIEW as u32,
+            height: PREVIEW as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[236, 224, 193, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    img.data = Some(
+        vec![0; PREVIEW * PREVIEW * 4]
+            .chunks(4)
+            .flat_map(|_| [236u8, 224, 193, 255])
+            .collect(),
+    );
+    let image = images.add(img);
+    commands.insert_resource(Survey {
+        image: image.clone(),
+        shown: None,
+        task: None,
+    });
+    commands.spawn((Camera2d, DespawnOnExit(AppState::Menu)));
+    let f = &*fonts;
+    commands
+        .spawn((
+            Node {
+                width: percent(100),
+                height: percent(100),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                column_gap: px(28),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.13, 0.10, 0.07)),
+            DespawnOnExit(AppState::Menu),
+            Name::new("menu"),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                paper(Node {
+                    width: px(520),
+                    min_height: px(640),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(px(22)),
+                    ..default()
+                }),
+                PageRoot,
+            ));
+            root.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|r| {
+                r.spawn((
+                    ImageNode::new(image),
+                    Node {
+                        width: px(PREVIEW as f32),
+                        height: px(PREVIEW as f32),
+                        border: UiRect::all(px(2)),
+                        ..default()
+                    },
+                    BorderColor::all(RULE),
+                    BoxShadow::new(
+                        Color::srgba(0.0, 0.0, 0.0, 0.6),
+                        px(0),
+                        px(4),
+                        px(0),
+                        px(16),
+                    ),
+                    SurveyImage,
+                ));
+                r.spawn((
+                    label(&f.body, "", 15.0, Color::srgb(0.85, 0.80, 0.68)),
+                    SurveyNote,
+                    Node {
+                        margin: UiRect::top(px(6)),
+                        ..default()
+                    },
+                ));
+            });
+        });
+}
+
+/// Draw the page for the model whenever it changes.
+fn rebuild(
+    mut commands: Commands,
+    model: Res<Model>,
+    fonts: Res<HudFonts>,
+    root: Query<Entity, With<PageRoot>>,
+) {
+    if !model.is_changed() {
+        return;
+    }
+    let Ok(root) = root.single() else { return };
+    commands.entity(root).despawn_related::<Children>();
+    let f = &*fonts;
+    commands.entity(root).with_children(|p| match model.page {
+        Page::Title => title(p, f, &model),
+        Page::Campaign => campaign(p, f, &model),
+        Page::Battle => battle(p, f, &model),
+        Page::Load => load(p, f, &model),
+    });
+}
+
+fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
+    p.spawn((
+        label(&f.title, "Ridgeline", 64.0, INK),
+        Node {
+            align_self: AlignSelf::Center,
+            ..default()
+        },
+    ));
+    p.spawn((
+        Text::new("A campaign on a living island, 1809"),
+        TextFont {
+            style: bevy::text::FontStyle::Italic,
+            ..font(&f.body, 19.0)
+        },
+        TextColor(INK_SOFT),
+        Node {
+            align_self: AlignSelf::Center,
+            margin: UiRect::bottom(px(18)),
+            ..default()
+        },
+    ));
+    p.spawn(rule());
+    let col = Node {
+        width: percent(100),
+        margin: UiRect::top(px(10)),
+        ..default()
+    };
+    if let Some(last) = m.saves.first() {
+        p.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .with_children(|c| {
+            button_with(
+                c,
+                &f.title,
+                "Continue",
+                24.0,
+                PaperButton::default(),
+                col.clone(),
+                Act::Continue,
+            );
+            c.spawn((
+                label(
+                    &f.body,
+                    format!("{} · {}", last.title, saves::when(last.modified)),
+                    14.0,
+                    INK_SOFT,
+                ),
+                Node {
+                    align_self: AlignSelf::Center,
+                    margin: UiRect::top(px(3)),
+                    ..default()
+                },
+            ));
+        });
+    }
+    button_with(
+        p,
+        &f.title,
+        "New Campaign",
+        24.0,
+        PaperButton::default(),
+        col.clone(),
+        Act::Page(Page::Campaign),
+    );
+    button_with(
+        p,
+        &f.title,
+        "Single Battle",
+        24.0,
+        PaperButton::default(),
+        col.clone(),
+        Act::Page(Page::Battle),
+    );
+    let none = m.saves.is_empty();
+    button_with(
+        p,
+        &f.title,
+        "Load a Game",
+        24.0,
+        PaperButton {
+            on: false,
+            disabled: none,
+        },
+        col.clone(),
+        Act::Page(Page::Load),
+    );
+    button_with(
+        p,
+        &f.title,
+        "Quit",
+        24.0,
+        PaperButton::default(),
+        col,
+        Act::Quit,
+    );
+    p.spawn(Node {
+        flex_grow: 1.0,
+        ..default()
+    });
+    p.spawn(rule());
+    p.spawn(label(
+        &f.body,
+        "In the field: F1 shows the keys, Esc opens this book of orders again (save, load, quit). On campaign, C opens the map and N the army.",
+        14.0,
+        INK_SOFT,
+    ));
+}
+
+fn path_words(p: Path) -> (&'static str, &'static str) {
+    match p {
+        Path::Fire => (
+            "Fire",
+            "Two-rank lines and musketry drill: win the firefight. Raises mostly foot.",
+        ),
+        Path::Shock => (
+            "Shock",
+            "Quick step and the bayonet, columns and horse: break them with the charge.",
+        ),
+        Path::Guns => (
+            "Guns",
+            "The grand battery: grind them down with guns, then hold the ground.",
+        ),
+    }
+}
+
+fn campaign(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
+    p.spawn(label(&f.title, "A New Campaign", 32.0, INK));
+    p.spawn(label(
+        &f.body,
+        "You command the French. Choose the island and the armies.",
+        15.0,
+        INK_SOFT,
+    ));
+    heading(p, &f.title, "The island", 17.0);
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: px(6),
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.body, "‹", 16.0, Act::SeedStep(-1));
+        r.spawn((
+            label(&f.title, format!("No. {}", m.seed), 20.0, INK),
+            Node {
+                min_width: px(110),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ));
+        button(r, &f.body, "›", 16.0, Act::SeedStep(1));
+        button(r, &f.body, "Another island", 15.0, Act::SeedRandom);
+    });
+    p.spawn(Node {
+        height: px(5),
+        ..default()
+    });
+    choices(p, &f.body, &SIZES.map(|s| s.0), m.size, 15.0, Act::Size);
+    heading(p, &f.title, "Your school of war", 17.0);
+    choices(
+        p,
+        &f.body,
+        &Path::ALL.map(|x| path_words(x).0),
+        m.path,
+        15.0,
+        Act::Path,
+    );
+    let path = Path::ALL[m.path];
+    let advice: Vec<&str> = path
+        .doctrines()
+        .iter()
+        .filter_map(|d| rl_rules::doctrine(d))
+        .map(|d| d.name)
+        .take(4)
+        .collect();
+    p.spawn((
+        label(&f.body, format!("{} You adopt doctrines yourself as points come in; this school would begin with {}.", path_words(path).1, advice.join(", ")), 14.0, INK_SOFT),
+        Node { margin: UiRect::top(px(4)), ..default() },
+    ));
+    heading(p, &f.title, "The enemy marshal", 17.0);
+    let mut opts: Vec<&str> = Path::ALL.iter().map(|x| path_words(*x).0).collect();
+    opts.push("Unknown");
+    choices(p, &f.body, &opts, m.enemy, 15.0, Act::Enemy);
+    if let Some(e) = Path::ALL.get(m.enemy) {
+        p.spawn((
+            label(&f.body, path_words(*e).1, 14.0, INK_SOFT),
+            Node {
+                margin: UiRect::top(px(4)),
+                ..default()
+            },
+        ));
+    }
+    heading(p, &f.title, "Each army", 17.0);
+    choices(
+        p,
+        &f.body,
+        &["One division", "Two divisions", "Three divisions"],
+        m.divisions as usize - 1,
+        15.0,
+        |i| Act::Divisions(i as u32 + 1),
+    );
+    heading(p, &f.title, "Corps a side", 17.0);
+    choices(p, &f.body, &["One corps", "Two corps", "Three corps"], m.corps as usize - 1, 15.0, |i| Act::Corps(i as u32 + 1));
+    heading(p, &f.title, "Weather", 17.0);
+    choices(p, &f.body, &SKIES.map(|s| s.0), m.sky, 15.0, Act::Sky);
+    p.spawn(Node {
+        flex_grow: 1.0,
+        min_height: px(14),
+        ..default()
+    });
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.title, "Back", 20.0, Act::Page(Page::Title));
+        button(r, &f.title, "Begin the Campaign", 22.0, Act::Begin);
+    });
+}
+
+fn battle(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
+    p.spawn(label(&f.title, "A Single Battle", 32.0, INK));
+    heading(p, &f.title, "The field", 17.0);
+    choices(
+        p,
+        &f.body,
+        &BATTLES.map(|b| b.0),
+        m.battle,
+        15.0,
+        Act::Battle,
+    );
+    p.spawn((
+        label(&f.body, BATTLES[m.battle].1, 14.0, INK_SOFT),
+        Node {
+            margin: UiRect::top(px(4)),
+            ..default()
+        },
+    ));
+    heading(p, &f.title, "The island", 17.0);
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: px(6),
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.body, "‹", 16.0, Act::SeedStep(-1));
+        r.spawn((
+            label(&f.title, format!("No. {}", m.seed), 20.0, INK),
+            Node {
+                min_width: px(110),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ));
+        button(r, &f.body, "›", 16.0, Act::SeedStep(1));
+        button(r, &f.body, "Another island", 15.0, Act::SeedRandom);
+    });
+    if m.battle != 1 {
+        heading(p, &f.title, "Your general", 17.0);
+        choices(
+            p,
+            &f.body,
+            &["Waits for your orders", "Attacks at once"],
+            m.auto as usize,
+            15.0,
+            |i| Act::Auto(i == 1),
+        );
+    }
+    heading(p, &f.title, "Weather", 17.0);
+    // A battle's own sky is a fair, still day, so "Fair" is not offered twice.
+    let skies: Vec<usize> = (0..SKIES.len()).filter(|&i| i != 1).collect();
+    let words: Vec<&str> = skies
+        .iter()
+        .map(|&i| if i == 0 { "Fair and still" } else { SKIES[i].0 })
+        .collect();
+    let chosen = skies.iter().position(|&i| i == m.sky).unwrap_or(0);
+    choices(p, &f.body, &words, chosen, 15.0, move |k| {
+        Act::Sky(skies[k])
+    });
+    p.spawn(Node {
+        flex_grow: 1.0,
+        min_height: px(14),
+        ..default()
+    });
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.title, "Back", 20.0, Act::Page(Page::Title));
+        button(r, &f.title, "To the Field", 22.0, Act::Begin);
+    });
+}
+
+const LOAD_ROWS: usize = 9;
+
+fn load(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
+    p.spawn(label(&f.title, "Load a Game", 32.0, INK));
+    p.spawn(label(
+        &f.body,
+        format!("Saves are kept in {}", saves::dir().display()),
+        13.0,
+        INK_SOFT,
+    ));
+    p.spawn(rule());
+    if m.saves.is_empty() {
+        p.spawn(label(
+            &f.body,
+            "No saved games yet. In the field, Esc and then Save.",
+            15.0,
+            INK_SOFT,
+        ));
+    }
+    for (i, s) in m.saves.iter().enumerate().skip(m.scroll).take(LOAD_ROWS) {
+        p.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(10), px(5)),
+                margin: UiRect::bottom(px(4)),
+                border: UiRect::all(px(1)),
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            BackgroundColor(PAPER_HI),
+            BorderColor::all(RULE.with_alpha(0.6)),
+            Outline {
+                width: px(1.5),
+                offset: px(1),
+                color: Color::NONE,
+            },
+            PaperButton::default(),
+            Act::Load(i),
+        ))
+        .with_children(|r| {
+            r.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            })
+            .with_children(|t| {
+                t.spawn((label(&f.title, &s.title, 17.0, INK), Pickable::IGNORE));
+                t.spawn((
+                    label(&f.body, saves::when(s.modified), 14.0, INK_SOFT),
+                    Pickable::IGNORE,
+                ));
+            });
+            r.spawn((label(&f.body, &s.detail, 13.0, INK_SOFT), Pickable::IGNORE));
+        });
+    }
+    p.spawn(Node {
+        flex_grow: 1.0,
+        min_height: px(10),
+        ..default()
+    });
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.title, "Back", 20.0, Act::Page(Page::Title));
+        if m.saves.len() > LOAD_ROWS {
+            r.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(6),
+                ..default()
+            })
+            .with_children(|s| {
+                button_with(
+                    s,
+                    &f.body,
+                    "Newer",
+                    15.0,
+                    PaperButton {
+                        on: false,
+                        disabled: m.scroll == 0,
+                    },
+                    Node::default(),
+                    Act::Scroll(-1),
+                );
+                button_with(
+                    s,
+                    &f.body,
+                    "Older",
+                    15.0,
+                    PaperButton {
+                        on: false,
+                        disabled: m.scroll + LOAD_ROWS >= m.saves.len(),
+                    },
+                    Node::default(),
+                    Act::Scroll(1),
+                );
+            });
+        }
+    });
+}
+
+fn on_click(
+    mut click: On<PointerClick>,
+    acts: Query<(&Act, Option<&PaperButton>)>,
+    mut model: ResMut<Model>,
+    mut launch: ResMut<Launch>,
+    mut next: ResMut<NextState<AppState>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Ok((&act, state)) = acts.get(click.entity) else {
+        return;
+    };
+    click.propagate(false);
+    if state.is_some_and(|s| s.disabled) {
+        return;
+    }
+    let m = &mut *model;
+    match act {
+        Act::Page(p) => {
+            m.page = p;
+            if p == Page::Load {
+                m.saves = saves::list();
+                m.scroll = 0;
+            }
+        }
+        Act::Continue => {
+            if let Some(s) = m.saves.first() {
+                start_load(&mut launch, s);
+                next.set(AppState::Loading);
+            }
+        }
+        Act::Load(i) => {
+            if let Some(s) = m.saves.get(i) {
+                start_load(&mut launch, s);
+                next.set(AppState::Loading);
+            }
+        }
+        Act::Scroll(d) => {
+            m.scroll = (m.scroll as i64 + d as i64 * LOAD_ROWS as i64)
+                .clamp(0, m.saves.len().saturating_sub(1) as i64) as usize
+        }
+        Act::Quit => {
+            exit.write(AppExit::Success);
+        }
+        Act::SeedStep(d) => m.seed = (m.seed as i64 + d).max(1) as u64,
+        Act::SeedRandom => m.seed = random_seed(),
+        Act::Size(i) => m.size = i,
+        Act::Path(i) => m.path = i,
+        Act::Enemy(i) => m.enemy = i,
+        Act::Divisions(d) => m.divisions = d,
+        Act::Corps(c) => m.corps = c,
+        Act::Sky(i) => m.sky = i,
+        Act::Battle(i) => m.battle = i,
+        Act::Auto(a) => m.auto = a,
+        Act::Begin => {
+            configure(m, &mut launch);
+            next.set(AppState::Loading);
+        }
+    }
+}
+
+fn start_load(launch: &mut Launch, save: &saves::SaveInfo) {
+    launch.load = Some(save.path.to_string_lossy().into_owned());
+    if save.campaign {
+        launch.cam_dist = 1800.0;
+    }
+}
+
+/// Write the player's choices into the launch settings.
+fn configure(m: &Model, launch: &mut Launch) {
+    launch.world = WorldParams {
+        seed: m.seed,
+        size_m: if m.page == Page::Campaign {
+            SIZES[m.size].1
+        } else {
+            12_288
+        },
+        spacing_m: 16,
+    };
+    launch.weather = SKIES[m.sky].1.map(str::to_string);
+    launch.load = None;
+    match m.page {
+        Page::Campaign => {
+            launch.scenario = "campaign".into();
+            launch.play = true;
+            launch.divisions = m.divisions;
+            launch.corps = m.corps;
+            let enemy = if m.enemy < 3 {
+                m.enemy
+            } else {
+                (m.seed % 3) as usize
+            };
+            launch.paths = [
+                Path::ALL[m.path].name().into(),
+                Path::ALL[enemy].name().into(),
+            ];
+            // Campaigns watch the whole island: start from higher up.
+            launch.cam_dist = 1800.0;
+        }
+        _ => {
+            launch.scenario = if m.battle == 1 {
+                "march".into()
+            } else {
+                "battle".into()
+            };
+            launch.men = 0;
+            launch.auto = m.auto && m.battle == 0;
+            // The hour is the scenario's own, so a save rebuilds the same game.
+            launch.start_hour = None;
+        }
+    }
+}
+
+/// Survey the island being chosen, off the main thread, and show it.
+fn survey(
+    model: Res<Model>,
+    mut survey: ResMut<Survey>,
+    mut images: ResMut<Assets<Image>>,
+    mut note: Query<&mut Text, With<SurveyNote>>,
+) {
+    let size = if model.page == Page::Campaign {
+        SIZES[model.size].1
+    } else {
+        12_288
+    };
+    let want = (model.seed, size);
+    let survey = &mut *survey;
+    if let Some((key, task)) = &mut survey.task
+        && let Some(px) = check_ready(task)
+    {
+        let key = *key;
+        survey.task = None;
+        if let Some(mut img) = images.get_mut(&survey.image) {
+            img.data = Some(px);
+        }
+        survey.shown = Some(key);
+    }
+    let busy = survey.task.is_some();
+    if !busy && survey.shown != Some(want) {
+        let (seed, size_m) = want;
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let world = World::generate(WorldParams {
+                seed,
+                size_m,
+                spacing_m: 16,
+            });
+            papermap::draw(
+                &world,
+                Style {
+                    n: PREVIEW,
+                    frame: true,
+                },
+            )
+        });
+        survey.task = Some((want, task));
+    }
+    if let Ok(mut t) = note.single_mut() {
+        let s = if model.page == Page::Title {
+            String::new()
+        } else if survey.shown == Some(want) {
+            format!("The island No. {}, {} km a side", want.0, want.1 / 1024)
+        } else {
+            "Surveying the island...".into()
+        };
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
+}

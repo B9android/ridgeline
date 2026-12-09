@@ -1,0 +1,7 @@
+[package]
+name = "rl_core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fixed.workspace = true
