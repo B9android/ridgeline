@@ -61,7 +61,9 @@ impl World {
         let mut order: Vec<usize> = (0..n * n).collect();
         // Highest first; ties broken by index so the order is total.
         order.sort_by_key(|&k| (Reverse(filled[k]), k));
-        let mut flow = vec![1u32; n * n];
+        // Runoff: each cell sheds its rain (hundredths of a default cell's),
+        // less what the warmth evaporates.
+        let mut acc: Vec<u64> = (0..n * n).map(|k| self.runoff(k)).collect();
         let mut down = vec![usize::MAX; n * n];
         for &k in &order {
             if self.height_cm[k] < 0 {
@@ -79,10 +81,19 @@ impl World {
             }
             if let Some(t) = best {
                 down[k] = t;
-                flow[t] = flow[t].saturating_add(flow[k]);
+                acc[t] += acc[k];
             }
         }
+        let flow = acc.iter().map(|&a| (a / 100).clamp(1, u32::MAX as u64) as u32).collect();
         Routing { filled, down, flow }
+    }
+
+    /// One cell's runoff in hundredths of a default cell's.
+    fn runoff(&self, k: usize) -> u64 {
+        let rain = self.rain_mm.get(k).copied().unwrap_or(850) as i64;
+        let t = self.temp_c10.get(k).copied().unwrap_or(105) as i64;
+        let evap = (100 - (t - crate::climate::BASE_TEMP_C10 as i64) / 4).clamp(55, 125);
+        (rain * 100 / crate::climate::BASE_RAIN_MM * evap / 100).max(5) as u64
     }
 
     pub(crate) fn hydrology(&mut self) {
@@ -127,7 +138,7 @@ impl World {
             }
         }
         cands.sort_by_key(|&(s, k)| (Reverse(s), k));
-        let want = (self.params.size_m / 3_000).clamp(2, 24) as usize;
+        let want = ((self.params.size_m / 3_000) * self.settings.rain as i64 / 100).clamp(1, 36) as usize;
         let mut chosen: Vec<(i64, i64)> = Vec::new();
         let mut rng = Rng::new(seed);
         for &(_, k) in &cands {
@@ -348,7 +359,8 @@ impl World {
                 let catch = (isqrt(self.flow[k] as i64) * 3).min(110);
                 let flat = (90 - slope / 2).max(0);
                 let low = ((12_000 - h) / 200).clamp(0, 40);
-                self.wet[k] = (catch + flat + low + near[k] as i64 - 40).clamp(0, 255) as u8;
+                let rain = (self.rain_mm.get(k).copied().unwrap_or(850) as i64 - crate::climate::BASE_RAIN_MM) / 25;
+                self.wet[k] = (catch + flat + low + near[k] as i64 - 40 + rain.clamp(-45, 60)).clamp(0, 255) as u8;
             }
         }
     }

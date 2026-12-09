@@ -897,7 +897,9 @@ pub fn by_name(world: Arc<World>, name: &str, args: &[String]) -> Option<Sim> {
     // terrain: `weather=<sky>` (clear, rain, storm, snow, fog...) holds that
     // sky; `weather=changing` lets it change. Kept in the save's arguments.
     let sky = args.iter().find_map(|a| a.strip_prefix("weather="));
-    let args: Vec<String> = args.iter().filter(|a| !a.starts_with("weather=")).cloned().collect();
+    // history: `world=<settings>` is how the island was generated; the
+    // world passed in was built from it (`GenSettings::from_args`).
+    let args: Vec<String> = args.iter().filter(|a| !a.starts_with("weather=") && !a.starts_with("world=")).cloned().collect();
     let mut sim = by_name_inner(world, name, &args)?;
     match sky {
         Some("changing") => sim.enable_weather(None),

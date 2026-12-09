@@ -183,3 +183,72 @@ fn woods_and_houses_block_sight_and_give_cover() {
     let p = V2::from_int(b.x_dm as i64 / 10, b.y_dm as i64 / 10);
     assert!(w.cover_percent(p) >= 60);
 }
+
+#[test]
+fn every_preset_makes_a_settled_island() {
+    for p in crate::PRESETS {
+        let g = GenSettings::preset_or_parse(p.0).expect("preset");
+        let w = World::generate_with(WorldParams { seed: 11, size_m: 6_144, spacing_m: 16 }, g);
+        assert!(w.settlements.len() >= 3, "{}: {} settlements", p.0, w.settlements.len());
+        assert!(w.settlements[0].city, "{}: the capital comes first", p.0);
+        assert!(!w.roads.is_empty(), "{}: no roads", p.0);
+        assert!(!w.history.events.is_empty() && !w.history.island.is_empty(), "{}: no history", p.0);
+        assert_eq!(w.settings, g);
+    }
+}
+
+#[test]
+fn the_history_is_deterministic_and_reaches_the_present() {
+    let a = small();
+    let b = small();
+    let ca = a.history.chronicle(200);
+    assert_eq!(ca, b.history.chronicle(200));
+    assert!(ca.len() > 5, "{} chronicle lines", ca.len());
+    let h = &a.history;
+    assert!(h.events.windows(2).all(|e| e[0].year <= e[1].year), "events are told in order");
+    assert!(h.events.iter().all(|e| (h.start..=history::PRESENT_YEAR).contains(&e.year)));
+    // Every living settlement points at its site, and the capital is first.
+    for (i, s) in a.settlements.iter().enumerate() {
+        assert_eq!(h.sites[s.site as usize].settlement, Some(i as u16));
+        assert!(s.founded >= h.start && s.founded <= history::PRESENT_YEAR);
+    }
+    assert_eq!(h.capital, Some(a.settlements[0].site));
+    assert!(!a.history.summary().is_empty());
+}
+
+#[test]
+fn the_default_island_has_a_past_and_harbours() {
+    let w = default_world();
+    let h = &w.history;
+    assert_eq!(h.peoples.len(), 3);
+    assert!(h.sites.iter().any(|s| s.state == history::SiteState::Ruined), "something lies in ruins");
+    assert!(w.buildings.iter().any(|b| b.kind == BuildingKind::Ruin), "ruins stand on the ground");
+    assert!(w.buildings.iter().any(|b| b.kind == BuildingKind::Keep), "a castle keep");
+    assert!(!w.deposits.is_empty());
+    assert!(w.harbours.len() >= 2, "{} harbours", w.harbours.len());
+    for hb in &w.harbours {
+        assert!(w.sea_depth_cm(hb.x as i64, hb.y as i64) > 0, "the pier head is in the sea");
+    }
+    assert!(!w.sea_lanes.is_empty());
+    for lane in &w.sea_lanes {
+        // Between the ends a lane keeps to water a brig can sail.
+        for p in &lane[2..lane.len().saturating_sub(2)] {
+            assert!(w.navigable(*p, 150), "lane over shoal water at {:?}", p.to_f32());
+        }
+    }
+}
+
+#[test]
+fn the_sliders_change_the_island() {
+    let p = WorldParams { seed: 7, size_m: 6_144, spacing_m: 16 };
+    let wet = World::generate_with(p, GenSettings { rain: 190, ..Default::default() });
+    let dry = World::generate_with(p, GenSettings { rain: 45, ..Default::default() });
+    let len = |w: &World| w.river_w.iter().filter(|&&r| r > 0).count();
+    assert!(len(&wet) > len(&dry) * 3 / 2, "rain makes rivers: {} wet vs {} dry", len(&wet), len(&dry));
+    let flat = World::generate_with(p, GenSettings { relief: 25, ..Default::default() });
+    let alps = World::generate_with(p, GenSettings { relief: 185, ..Default::default() });
+    let top = |w: &World| *w.height_cm.iter().max().unwrap();
+    assert!(top(&alps) > top(&flat) + 10_000, "relief: {} vs {}", top(&alps), top(&flat));
+    let hot = World::generate_with(p, GenSettings { temp: 70, rain: 45, ..Default::default() });
+    assert!(hot.biome.iter().zip(&hot.height_cm).any(|(&b, &h)| h > 0 && (b == Biome::Mediterranean as u8 || b == Biome::Scrubland as u8)));
+}

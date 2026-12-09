@@ -20,7 +20,10 @@ impl World {
         let a = rng.below(24) as usize;
         let (dx, dy) = crate::forts::DIRS24[a];
         // Mountains scale with the island: a small island has hills, not Alps.
-        let mountain_cm = MOUNTAIN_CM * size.min(12_288) / 12_288 * size.min(12_288) / 12_288;
+        let mountain_cm = MOUNTAIN_CM * size.min(12_288) / 12_288 * size.min(12_288) / 12_288 * self.settings.relief as i64 / 100;
+        // Ridges and hills soften less than the massif as relief falls.
+        let rugged = (50 + self.settings.relief as i64 / 2).max(10);
+        let land = self.settings.land as i64;
         let massif = (half + dx * size / 7 / 1024, half + dy * size / 7 / 1024, size * 21 / 100);
         for j in 0..self.n {
             for i in 0..self.n {
@@ -39,11 +42,11 @@ impl World {
                 // Ridge spines: 1 - |noise|, sharpened.
                 let r = 32_768 - value_noise(seed ^ 7, wx, wy, 4_200).abs();
                 let ridge = r * r / 32_768 - 12_000;
-                let mut h = 6_000 + base * 9_000 / 32_768 + ridge.max(0) * 16_000 / 32_768;
+                let mut h = 6_000 + base * 9_000 / 32_768 + ridge.max(0) * 16_000 / 32_768 * rugged / 100;
                 // Hills: a shorter swell that gives reverse slopes and crests
                 // to fight over, everywhere but the coastal flats.
                 let hills = fbm(seed ^ 31, wx, wy, 850, 3);
-                h += hills.max(-8_000) * 2_200 / 32_768;
+                h += hills.max(-8_000) * 2_200 / 32_768 * rugged / 100;
                 // The massif: ridged noise inside a warped disc round a centre
                 // chosen from the seed, so every island has its mountains.
                 let (mx, my, mr) = massif;
@@ -59,9 +62,10 @@ impl World {
                     let inland = ((58_000 - d) * 65_536 / 30_000).clamp(0, 65_536);
                     let lift = peaks * mountain_cm / 32_768 * m / 65_536 * m / 65_536 * inland / 65_536;
                     // Foothills: the mask also lifts the ground beneath the peaks.
-                    h += lift + m * inland / 65_536 * 9_000 / 65_536;
+                    h += lift + m * inland / 65_536 * 9_000 / 65_536 * rugged / 100;
                 }
-                h -= falloff * (14_000 + SEA_OFFSET) / 65_536;
+                // A larger island pushes the falloff (and the coast) outward.
+                h -= falloff * (14_000 + SEA_OFFSET) / 65_536 * 100 / land;
                 // Flatten lowlands a little so coastal plains exist.
                 if h > 0 && h < 2_500 {
                     h = h * 3 / 4;

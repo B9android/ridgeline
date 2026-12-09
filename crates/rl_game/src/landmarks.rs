@@ -174,7 +174,15 @@ fn building(mb: &mut MeshBuilder, world: &World, origin: &Origin, b: &Building, 
     let (hl, hw) = (b.half_l_dm as f32 / 10.0, b.half_w_dm as f32 / 10.0);
     let (eave, ridge) = (b.eave_dm as f32 / 10.0, b.ridge_dm as f32 / 10.0);
     let plaster = [rgb(232, 224, 204), rgb(214, 200, 172), rgb(206, 192, 170), rgb(226, 214, 190)][(r % 4) as usize];
-    let stone = [rgb(196, 186, 170), rgb(178, 170, 156)][((r >> 4) % 2) as usize];
+    // history: walls are built of the stone under them (brick on the clays).
+    let (bx, by) = b.centre_m();
+    let rock = world.rock_at_m(bx as i64, by as i64);
+    let [sr, sg, sb] = rock.stone_rgb();
+    let shade = [1.0, 0.92][((r >> 4) % 2) as usize];
+    let stone = {
+        let c = rgb(sr, sg, sb);
+        [c[0] * shade, c[1] * shade, c[2] * shade, 1.0]
+    };
     let tiles = [rgb(156, 64, 46), rgb(130, 60, 44), rgb(112, 70, 52)][((r >> 8) % 3) as usize];
     let slate = rgb(84, 86, 94);
     let thatch = rgb(150, 128, 82);
@@ -240,6 +248,94 @@ fn building(mb: &mut MeshBuilder, world: &World, origin: &Origin, b: &Building, 
             }
         }
         BuildingKind::Barracks | BuildingKind::Warehouse => gabled(mb, &t, hl, hw, base, eave, ridge, stone, slate),
+        BuildingKind::Ruin => {
+            // Roofless walls, broken to different heights, grown green at the foot.
+            let moss = [stone[0] * 0.75, stone[1] * 0.85, stone[2] * 0.7, 1.0];
+            let t_w = 0.35;
+            let hs = [eave, eave * 0.55, eave * 0.85, eave * 0.3];
+            let k = (r % 4) as usize;
+            let walls = [
+                (Vec3::new(0.0, 0.0, hw - t_w), Vec3::new(hl, 0.0, t_w)),
+                (Vec3::new(0.0, 0.0, -hw + t_w), Vec3::new(hl, 0.0, t_w)),
+                (Vec3::new(hl - t_w, 0.0, 0.0), Vec3::new(t_w, 0.0, hw)),
+                (Vec3::new(-hl + t_w, 0.0, 0.0), Vec3::new(t_w, 0.0, hw)),
+            ];
+            for (i, (c, h)) in walls.iter().enumerate() {
+                let wh = hs[(i + k) % 4].max(0.6);
+                // A gap in one wall: two stubs.
+                if i == (k + 1) % 4 && hl > 3.0 {
+                    let stub = Vec3::new(h.x * 0.3, wh / 2.0, h.z);
+                    mb.cuboid(&t, *c + Vec3::new(-h.x * 0.65, base + wh / 2.0, 0.0), stub, stone);
+                    mb.cuboid(&t, *c + Vec3::new(h.x * 0.65, base + wh * 0.3, 0.0), Vec3::new(stub.x, wh * 0.3, stub.z), stone);
+                    continue;
+                }
+                mb.cuboid(&t, *c + Vec3::new(0.0, base + wh / 2.0, 0.0), Vec3::new(h.x, wh / 2.0, h.z), stone);
+            }
+            // Rubble and nettles inside.
+            mb.cuboid(&t, Vec3::new(0.0, base + 0.25, 0.0), Vec3::new(hl * 0.8, 0.25, hw * 0.8), moss);
+        }
+        BuildingKind::Keep => {
+            let ruined = ridge < eave;
+            if hw < 1.5 {
+                // A stretch of curtain wall with its merlons.
+                mb.cuboid(&t, Vec3::new(0.0, base + eave / 2.0, 0.0), Vec3::new(hl, eave / 2.0, hw), stone);
+                let n = (hl / 1.2) as i32;
+                for i in 0..n {
+                    let x = -hl + 0.6 + i as f32 * 2.4;
+                    if x < hl {
+                        mb.cuboid(&t, Vec3::new(x, base + eave + 0.45, 0.0), Vec3::new(0.5, 0.45, hw), stone);
+                    }
+                }
+            } else {
+                mb.cuboid(&t, Vec3::new(0.0, base + eave / 2.0, 0.0), Vec3::new(hl, eave / 2.0, hw), stone);
+                // Corner turrets.
+                for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    let top = if ruined && sx * sz > 0.0 { eave * 0.7 } else { eave + 2.0 };
+                    mb.cuboid(&t, Vec3::new(sx * (hl - 0.8), base + top / 2.0, sz * (hw - 0.8)), Vec3::new(1.4, top / 2.0, 1.4), stone);
+                }
+                if ruined {
+                    // A jagged top and a fallen corner.
+                    mb.cuboid(&t, Vec3::new(hl * 0.3, base + eave + 1.2, hw * 0.5), Vec3::new(hl * 0.6, 1.2, hw * 0.4), stone);
+                } else {
+                    let n = (hl / 1.1) as i32;
+                    for i in 0..n {
+                        let x = -hl + 0.6 + i as f32 * 2.2;
+                        for z in [-hw, hw] {
+                            mb.cuboid(&t, Vec3::new(x, base + eave + 0.5, z * 0.96), Vec3::new(0.45, 0.5, 0.3), stone);
+                        }
+                    }
+                    // A banner pole.
+                    mb.cuboid(&t, Vec3::new(0.0, base + eave + 3.0, 0.0), Vec3::new(0.08, 3.0, 0.08), timber);
+                    mb.cuboid(&t, Vec3::new(1.0, base + eave + 5.2, 0.0), Vec3::new(0.9, 0.5, 0.04), rgb(150, 36, 32));
+                }
+            }
+        }
+        BuildingKind::Cloister => gabled(mb, &t, hl, hw, base, eave, ridge, stone, tiles),
+        BuildingKind::MineHead => {
+            // A shed, a timber headframe over the shaft, and the spoil heap.
+            gabled(mb, &t, hl * 0.6, hw, base, eave, ridge, timber, slate);
+            let fx = hl * 0.75;
+            for sz in [-1.0, 1.0] {
+                let leg = Transform::from_translation(p(fx, base + 3.5, sz * 1.2)).with_rotation(t.rotation * Quat::from_rotation_x(sz * 0.18));
+                mb.cuboid(&leg, Vec3::ZERO, Vec3::new(0.18, 3.6, 0.18), timber);
+            }
+            mb.cuboid(&t, Vec3::new(fx, base + 7.0, 0.0), Vec3::new(0.25, 0.25, 1.6), timber);
+            mb.cone(p(-hl - 4.0, base - 0.2, hw + 2.0), 5.5, 3.2, 7, (r % 7) as f32, rgb(74, 66, 60));
+        }
+        BuildingKind::Lighthouse => {
+            // A white tower tapering in stages, a lantern and a red cap.
+            let rad = hl.max(hw);
+            let stages = 5;
+            for i in 0..stages {
+                let f = i as f32 / stages as f32;
+                let h0 = eave * f;
+                let rr = rad * (1.0 - 0.35 * f);
+                let band = if i % 2 == 0 { rgb(236, 232, 222) } else { rgb(170, 52, 44) };
+                mb.cuboid(&t, Vec3::new(0.0, base + h0 + eave / stages as f32 / 2.0, 0.0), Vec3::new(rr, eave / stages as f32 / 2.0, rr), band);
+            }
+            mb.cuboid(&t, Vec3::new(0.0, base + eave + 1.2, 0.0), Vec3::new(rad * 0.5, 1.2, rad * 0.5), rgb(250, 226, 150));
+            mb.cone(p(0.0, base + eave + 2.4, 0.0), rad * 0.7, ridge - eave, 8, 0.0, rgb(150, 40, 36));
+        }
         BuildingKind::Magazine => {
             mb.cuboid(&t, Vec3::new(0.0, (base + eave) / 2.0, 0.0), Vec3::new(hl, (base + eave) / 2.0, hw), rgb(150, 140, 126));
             gabled(mb, &t, hl * 0.95, hw * 0.95, base + 0.1, eave, ridge, rgb(150, 140, 126), slate);
