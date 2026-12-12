@@ -34,7 +34,7 @@ use bevy::{
 };
 use std::collections::HashMap;
 
-pub const STYLES: [&str; 8] = ["none", "polished", "diorama", "watercolour", "engraving", "pixel", "ligne", "photo"];
+pub const STYLES: [&str; 9] = ["none", "polished", "diorama", "watercolour", "engraving", "pixel", "ligne", "photo", "texel"];
 
 /// Style index for the shader, from the `--style` name.
 pub fn style_index(name: &str) -> Option<u32> {
@@ -52,6 +52,40 @@ pub struct ArtStyle {
     pub params: Vec4,
     /// Viewport size in pixels (xy), camera distance to focus (z).
     pub size: Vec4,
+    /// Clip space from render space (texel style: re-projects texel centres).
+    pub clip_from_world: Mat4,
+    /// Texel style: the probe origin (xyz, render space, snapped to a world
+    /// grid) and texels per cube face (w).
+    pub probe: Vec4,
+    /// Texel style: the previous probe origin (xyz) and the crossfade (w, 0..1).
+    pub probe_prev: Vec4,
+    /// Texel style: the probe's axes (right, up, forward) now and before.
+    pub probe_basis: Mat4,
+    pub probe_basis_prev: Mat4,
+}
+
+/// Texel style: where the probe sits. It only moves when the camera leaves
+/// its grid cell; then the old and new grids crossfade by an ordered dither.
+#[derive(Component, Default)]
+struct TexelProbe {
+    origin: Vec3,
+    prev: Vec3,
+    /// Snapped yaw and pitch of the probe's view, now and before.
+    aim: Vec2,
+    prev_aim: Vec2,
+    fade: f32,
+    step: f32,
+    init: bool,
+}
+
+/// Probe axes (right, up, forward) for a snapped yaw and pitch.
+fn probe_basis(aim: Vec2) -> Mat4 {
+    let (sy, cy) = aim.x.sin_cos();
+    let (sp, cp) = aim.y.sin_cos();
+    let f = Vec3::new(cp * cy, sp, cp * sy);
+    let r = f.cross(Vec3::Y).normalize();
+    let u = r.cross(f);
+    Mat4::from_cols(r.extend(0.0), u.extend(0.0), f.extend(0.0), Vec4::W)
 }
 
 pub struct ArtStylePlugin;
@@ -76,7 +110,7 @@ impl Plugin for ArtStylePlugin {
 pub struct ArtStyleChoice(pub u32);
 
 /// Names shown in the book of orders, in `STYLES` order.
-pub const STYLE_LABELS: [&str; 8] = ["Low poly", "Polished", "Diorama", "Watercolour", "Engraving", "Pixel", "Ligne claire", "Photo"];
+pub const STYLE_LABELS: [&str; 9] = ["Low poly", "Polished", "Diorama", "Watercolour", "Engraving", "Pixel", "Ligne claire", "Photo", "Texel pixel"];
 
 /// Put the chosen style on the battle camera.
 fn attach(
@@ -112,12 +146,13 @@ fn attach(
 fn update(
     time: Res<Time>,
     rig: Option<Res<crate::camera::CamRig>>,
-    mut cams: Query<(Entity, &Camera, &GlobalTransform, &mut ArtStyle)>,
+    mut cams: Query<(Entity, &Camera, &GlobalTransform, &mut ArtStyle, Option<&mut TexelProbe>)>,
     mut commands: Commands,
 ) {
-    for (e, cam, gt, mut st) in &mut cams {
+    for (e, cam, gt, mut st, probe) in &mut cams {
         let clip_from_world = cam.clip_from_view() * gt.affine().inverse();
         st.world_from_clip = Mat4::from(clip_from_world).inverse();
+        st.clip_from_world = Mat4::from(clip_from_world);
         st.params.y = time.elapsed_secs();
         if let Some(sz) = cam.physical_viewport_size() {
             st.size.x = sz.x as f32;
@@ -139,12 +174,58 @@ fn update(
                 });
             }
             // Paintings and prints are sharp all over; pixel art too.
-            "watercolour" | "engraving" | "pixel" | "ligne" => {
+            "watercolour" | "engraving" | "pixel" | "ligne" | "texel" => {
                 commands.entity(e).remove::<bevy::post_process::dof::DepthOfField>();
             }
             _ => {}
         }
+        if name == "texel" {
+            let Some(mut pr) = probe else {
+                commands.entity(e).insert(TexelProbe::default());
+                continue;
+            };
+            texel_probe(&mut pr, &mut st, cam, gt.translation(), gt.forward().as_vec3(), dist, time.delta_secs());
+        }
     }
+}
+
+/// Texel splatting, in screen space (after Ebert 2026, "Texel Splatting:
+/// Perspective-Stable 3D Pixel Art"): the pixel grid is a fixed fan of rays
+/// from a probe origin snapped to a world grid, not the screen. While the
+/// camera stays in one cell every texel is the same ray from the same point,
+/// so it stays on the same bit of ground or coat as the camera pans, turns
+/// or zooms: no crawl. The paper uses a cube map for the fan; here it is one
+/// image plane facing the camera's view snapped to 0.15 rad of yaw and
+/// 0.1 rad of pitch, so texels at the centre are exactly the chosen size (a
+/// cube face makes them up to half as big off its centre). Leaving the cell
+/// or the snapped aim swaps grids under an ordered dither.
+fn texel_probe(pr: &mut TexelProbe, st: &mut ArtStyle, cam: &Camera, eye: Vec3, fwd: Vec3, dist: f32, dt: f32) {
+    // Cell size grows with zoom, in powers of two so it changes rarely.
+    let step = 2f32.powf((dist * 0.05).max(1.0).log2().round());
+    let snap = (eye / step).round() * step;
+    let (ys, ps) = (0.15, 0.1);
+    let aim = Vec2::new((fwd.z.atan2(fwd.x) / ys).round() * ys, (fwd.y.clamp(-1.0, 1.0).asin() / ps).round() * ps);
+    if !pr.init {
+        *pr = TexelProbe { origin: snap, prev: snap, aim, prev_aim: aim, fade: 1.0, step, init: true };
+    } else if pr.fade >= 1.0 && (snap != pr.origin || step != pr.step || aim != pr.aim) {
+        pr.prev = pr.origin;
+        pr.prev_aim = pr.aim;
+        pr.origin = snap;
+        pr.aim = aim;
+        pr.step = step;
+        pr.fade = 0.0;
+    } else if pr.fade < 1.0 {
+        pr.fade = (pr.fade + dt / 0.35).min(1.0);
+    }
+    // Texels per unit of tan on the probe plane, so one texel spans `cell`
+    // screen pixels at the centre: height * cot(fov / 2) / (2 * cell).
+    let h = st.size.y.max(1.0);
+    let cell = (st.params.w * st.size.x / 1600.0).round().max(2.0);
+    let k = h * cam.clip_from_view().y_axis.y / (2.0 * cell);
+    st.probe = pr.origin.extend(k);
+    st.probe_prev = pr.prev.extend(pr.fade);
+    st.probe_basis = probe_basis(pr.aim);
+    st.probe_basis_prev = probe_basis(pr.prev_aim);
 }
 
 /// `--no-hud`: hide the parchment panels so the 3D view can be compared.
