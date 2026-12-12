@@ -101,6 +101,7 @@ pub fn rejection_text(r: Rejection) -> &'static str {
         Rejection::CannotAfford => "not enough money, recruits or doctrine points",
         Rejection::Busy => "already built, building or adopted",
         Rejection::TooFar => "too far from your troops: works are laid out by men on the spot",
+        Rejection::NoSuchTask => "no such letter",
     }
 }
 

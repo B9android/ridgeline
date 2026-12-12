@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 pub mod artillery;
 pub mod campaign;
+pub mod politics;
 pub mod combat;
 pub mod custom;
 pub mod dispatch;
@@ -265,6 +266,8 @@ pub enum Command {
     IssueBread { bn: u32 },
     /// M9: send a train's camp followers away.
     CutFollowers { side: Side, train: u32 },
+    /// M14: answer a demand from the government or a patron's mission.
+    Answer { side: Side, task: u32, reply: politics::Reply },
 }
 
 /// A cavalry charge in progress.
@@ -296,6 +299,8 @@ pub enum Rejection {
     Busy,
     /// A work placed out of reach of the side's troops.
     TooFar,
+    /// M14: no such demand or mission.
+    NoSuchTask,
 }
 
 #[derive(Clone, Debug)]
@@ -573,7 +578,7 @@ impl Sim {
             | Command::Adopt { side, .. }
             | Command::FormElites { side, .. } => Some(side),
             Command::Dress { bn: b, .. } | Command::ForcedMarch { bn: b, .. } | Command::IssueBread { bn: b } => bn(b),
-            Command::CutFollowers { side, .. } => Some(side),
+            Command::CutFollowers { side, .. } | Command::Answer { side, .. } => Some(side),
         }
     }
 
@@ -660,6 +665,7 @@ impl Sim {
                 bn_ok(bn)?;
                 if self.can_issue_bread(bn) { Ok(()) } else { Err(Rejection::Locked) }
             }
+            Command::Answer { side, task, reply } => self.check_answer(side, task, reply),
             Command::CutFollowers { side, train } => match self.logistics.trains.get(train as usize) {
                 Some(t) if t.side == side && t.followers && !t.taken => Ok(()),
                 _ => Err(Rejection::Locked),
@@ -722,6 +728,7 @@ impl Sim {
             }
             Command::IssueBread { bn } => self.issue_bread(bn),
             Command::CutFollowers { train, .. } => self.logistics.trains[train as usize].followers = false,
+            Command::Answer { side, task, reply } => self.exec_answer(side, task, reply),
             Command::Dress { bn, coat, facings, headgear } => {
                 if let Some(u) = self.custom.uniforms.get_mut(bn as usize) {
                     u.coat = coat;
@@ -1041,6 +1048,9 @@ impl Sim {
                 h.u64(m.objective.map_or(u64::MAX, |o| o as u64) ^ (m.fighting as u64) << 40);
                 h.u64(m.standoff.unwrap_or(u64::MAX));
                 m.hash_into(&mut h);
+            }
+            if let Some(p) = &c.politics {
+                p.hash_into(&mut h);
             }
         }
         for k in 0..self.soldiers.len() {

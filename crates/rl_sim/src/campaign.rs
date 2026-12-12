@@ -285,6 +285,9 @@ pub struct Campaign {
     /// Each side's capital: the town whose fall loses the campaign. Known
     /// to both sides.
     pub homes: [Option<u32>; 2],
+    /// M14: governments, national will, war aims, standing, and the
+    /// demands and missions written to the player.
+    pub politics: Option<crate::politics::Politics>,
 }
 
 impl Campaign {
@@ -425,6 +428,7 @@ impl Sim {
             self.economy_step(hour);
             self.supply_step();
             self.logistics_hour();
+            self.politics_hour(hour);
         }
         // The classic marshal thinks on the campaign's beat (every hour in
         // battle); the grand marshal keeps his own (see `marshal.rs`).
