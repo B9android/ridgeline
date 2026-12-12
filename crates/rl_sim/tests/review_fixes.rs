@@ -165,14 +165,16 @@ fn works_must_be_laid_out_near_the_side_s_troops() {
 
 #[test]
 fn doctrines_that_do_nothing_are_not_offered() {
+    // M11 made the last placeholders (screen, rifles, horse guns, corps)
+    // real: every doctrine is offered now, and adopting one works.
     let l = rl_rules::Loadout::new(&[], 0).unwrap();
-    for id in ["art_horse", "light_screen", "light_rifles"] {
-        assert!(!rl_rules::doctrine(id).unwrap().implemented());
-        assert!(!l.available().iter().any(|d| d.id == id));
+    for id in ["art_horse", "light_screen", "staff_corps"] {
+        assert!(rl_rules::doctrine(id).unwrap().implemented());
+        assert!(l.available().iter().any(|d| d.id == id));
     }
-    assert!(rl_rules::doctrine("staff_corps").unwrap().implemented(), "faster couriers are real");
     let mut sim = campaign();
     sim.campaign.as_mut().unwrap().purse[0].points = 10;
     let ix = rl_rules::DOCTRINES.iter().position(|d| d.id == "art_horse").unwrap() as u8;
-    assert_eq!(sim.apply(Command::Adopt { side: Side::French, doctrine: ix }), Err(Rejection::Locked));
+    assert_eq!(sim.apply(Command::Adopt { side: Side::French, doctrine: ix }), Ok(()));
+    assert!(sim.rules(Side::French).has(rl_rules::Unlock::HorseArtillery));
 }

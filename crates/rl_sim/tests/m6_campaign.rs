@@ -196,8 +196,8 @@ fn a_doctrine_duel_is_deterministic() {
 #[ignore = "150 duels to dusk (about 15 minutes on 4 cores): run with --release -- --ignored"]
 fn doctrine_paths_win_in_different_ways() {
     let stats = scenario::path_round_robin(world(), 50, 12 * 3600);
-    let [fire, shock, guns] = &stats;
-    for (p, s) in Path::ALL.iter().zip(&stats) {
+    let [fire, shock, guns, ..] = &stats;
+    for (p, s) in Path::CLASSIC.iter().zip(&stats) {
         println!(
             "{:<6} won {:>3}/{:<3} musket {:>4.0}% guns {:>4.0}% shock routs {:>4.0}%  guns/game {:.0}",
             p.name(),

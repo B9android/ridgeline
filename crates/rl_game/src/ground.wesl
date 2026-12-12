@@ -14,6 +14,7 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
 };
+import bevy_pbr::render::mesh_view_bindings::globals;
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -37,11 +38,58 @@ struct MapParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> weather: vec4<f32>;
 // xy: render origin in world metres.
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> origin: vec4<f32>;
+// graphics: clouds and sun (see cloud_shade), wind: xy direction, z m/s.
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> sky: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> sun: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var<uniform> wind: vec4<f32>;
+
+// graphics: the cloud field, the same as `clouds::cover` in clouds.rs, so the
+// shadows lie under the clouds drawn in the sky.
+//   sky: xy shift (render x / -z to cloud-field metres), z cover 0..1,
+//        w cloud base (render y)
+//   sun: xyz toward the sun (or moon), w shadow strength
+fn cloud_hash(i: i32, j: i32) -> u32 {
+    var x = (bitcast<u32>(i) * 0x9E3779B9u) ^ (bitcast<u32>(j) * 0x85EBCA6Bu);
+    x = x ^ (x >> 15u);
+    x = x * 0x2C1B3C6Du;
+    return x ^ (x >> 12u);
+}
+
+fn cloud_cover(q: vec2<f32>, cover: f32) -> f32 {
+    let size = 420.0;
+    let cell = floor(q / size);
+    var d = 0.0;
+    for (var dj = -1; dj <= 1; dj++) {
+        for (var di = -1; di <= 1; di++) {
+            let i = i32(cell.x) + di;
+            let j = i32(cell.y) + dj;
+            let h = cloud_hash(i, j);
+            if f32(h & 0xffffu) / 65536.0 < cover {
+                let jit = vec2(f32((h >> 16u) & 0xffu), f32(h >> 24u)) / 255.0;
+                let centre = (vec2(f32(i), f32(j)) + 0.2 + 0.6 * jit) * size;
+                let h2 = cloud_hash(i32(h & 0x7fffffffu), 7);
+                let r = size * (0.34 + 0.24 * f32(h2 & 0xffu) / 255.0) * (0.8 + 0.6 * cover * cover);
+                d = max(d, smoothstep(r, r * 0.45, length(q - centre)));
+            }
+        }
+    }
+    return d;
+}
+
+// How much cloud shadow falls on a render-space point, 0..strength.
+fn cloud_shade(p: vec3<f32>, sky: vec4<f32>, sun: vec4<f32>) -> f32 {
+    if sun.w <= 0.0 || sun.y <= 0.02 {
+        return 0.0;
+    }
+    let q = p + sun.xyz * ((sky.w - p.y) / sun.y);
+    return cloud_cover(vec2(q.x, -q.z) + sky.xy, sky.z) * sun.w;
+}
+
 // The staff map (overlay.rs): x0, y0, size of the square it covers in world
 // metres, and its strength 0..1; an sRGB texture with alpha.
-@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> overlay_rect: vec4<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(104) var overlay_tex: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(105) var overlay_smp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> overlay_rect: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var overlay_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var overlay_smp: sampler;
 
 // The staff map over this point: colour and how much of it to lay on.
 fn staff_map(w: vec2<f32>) -> vec4<f32> {
@@ -224,6 +272,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     yard_c = mix(yard_c, vec3(0.80, 0.86, 0.62) * rows, plot * 0.4);
     let yard = mix(vec3(1.0), yard_c, town_w);
     base = base * mix(vec3(1.0), yard, table);
+    // graphics: wind over the grass. Gusts roll across the open ground as
+    // long soft bands, the blades bowing pale where they catch the light.
+    let along = dot(w, wind.xy * vec2(1.0, -1.0));
+    let gust = sin(along / 23.0 - globals.time * (0.6 + wind.z * 0.25) + value_noise(w / 40.0) * 4.0);
+    let open = (1.0 - town_w) * (1.0 - field_w * 0.5) * clamp(wind.z / 4.0, 0.15, 1.0);
+    base = base * (1.0 + 0.05 * gust * open * table);
     pbr_input.material.base_color = vec4(base, pbr_input.material.base_color.a);
     // terrain: wet earth darkens and shines; snow lies on what faces up,
     // everywhere after a fall, and on the peaks above the snowline.
@@ -248,6 +302,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, white, snow), pbr_input.material.base_color.a);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.8, snow);
     }
+
+    // graphics: the shadow of a passing cloud.
+    let shadow = cloud_shade(in.world_position.xyz, sky, sun) * (1.0 - t);
+    pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * (1.0 - shadow), pbr_input.material.base_color.a);
 
     // The hand-drawn map, computed only where it shows.
     var map_rgb = vec3(0.0);

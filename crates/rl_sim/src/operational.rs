@@ -31,9 +31,10 @@ pub const SMALL_REACH_M: i64 = 400;
 pub const QUIET_AFTER_FIRE_S: i64 = 600;
 
 /// A generous walking pace, metres a second, for the reach test.
-fn pace_m_s(kind: Arm) -> i64 {
+fn pace_m_s(kind: Arm, horse_guns: bool) -> i64 {
     match kind {
         Arm::Cavalry => 4,
+        Arm::Artillery if horse_guns => 4,
         _ => 2,
     }
 }
@@ -79,12 +80,13 @@ impl Sim {
                 resolved.push(i);
             }
         }
+        let horse = [self.armies[0].rules.has(rl_rules::Unlock::HorseArtillery), self.armies[1].rules.has(rl_rules::Unlock::HorseArtillery)];
         resolved.iter().all(|&i| {
             let b = &self.bns[i];
             self.bns.iter().filter(|e| e.side != b.side && e.alive > 0).all(|e| {
                 let guns = b.kind == Arm::Artillery || e.kind == Arm::Artillery;
                 // Out of reach now, and still out of reach a minute on.
-                let reach = if guns { GUN_REACH_M } else { SMALL_REACH_M } + 60 * (pace_m_s(b.kind) + pace_m_s(e.kind));
+                let reach = if guns { GUN_REACH_M } else { SMALL_REACH_M } + 60 * (pace_m_s(b.kind, horse[b.side.idx()]) + pace_m_s(e.kind, horse[e.side.idx()]));
                 e.pos.dist(b.pos) > fxi(reach)
             })
         })

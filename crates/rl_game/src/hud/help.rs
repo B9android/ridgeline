@@ -271,8 +271,10 @@ fn draw(
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
+                flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                row_gap: px(12),
                 ..default()
             },
             BackgroundColor(BACKDROP),
@@ -321,7 +323,6 @@ fn draw(
             });
             bg.spawn((
                 label(&f.body, "Click the right page to read on, the left to go back, or roll the wheel. Esc or a click outside closes the book.", 13.0, PAPER_HI),
-                Node { position_type: PositionType::Absolute, bottom: px(14), ..default() },
                 Pickable::IGNORE,
             ));
         });

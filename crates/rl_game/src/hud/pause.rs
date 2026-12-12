@@ -6,7 +6,7 @@ use super::{
     screens::{HelpOpen, Names, Screen, sync_root},
     set_text,
     theme::*,
-    widgets::{PaperButton, button_with},
+    widgets::{PaperButton, button_with, choices},
 };
 use crate::{
     AppState, GameSet,
@@ -48,6 +48,8 @@ enum Act {
     Load(usize),
     Keys,
     Leave(Leave),
+    /// art: pick an art style (index into `art_style::STYLES`).
+    Style(usize),
     /// The size of the HUD papers.
     Paper(usize),
 }
@@ -75,6 +77,7 @@ fn sync(
     fonts: Res<HudFonts>,
     s: Res<SimRes>,
     mut book: ResMut<Book>,
+    art: Option<Res<crate::art_style::ArtStyleChoice>>,
     paper_size: Res<super::PaperSize>,
 ) {
     let opening = sync_root(&mut commands, &screen, Screen::Pause, &roots);
@@ -176,6 +179,10 @@ fn sync(
                         ..default()
                     },
                 ));
+                // art: optional shaders over the low-poly world.
+                p.spawn(label(&f.title, "Art style", 16.0, INK));
+                let chosen = art.map(|a| a.0 as usize).unwrap_or(0);
+                choices(p, &f.body, &crate::art_style::STYLE_LABELS, chosen, 14.0, Act::Style);
                 p.spawn(label(&f.title, "Size of the papers", 16.0, INK));
                 let names: Vec<&str> = super::PaperSize::CHOICES.iter().map(|c| c.0).collect();
                 super::widgets::choices(p, &f.body, &names, paper_size.0, 15.0, Act::Paper);
@@ -304,6 +311,7 @@ fn on_click(
     names: Res<Names>,
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
+    mut commands: Commands,
     mut paper: ResMut<super::PaperSize>,
     mut handbook: ResMut<super::help::Book>,
 ) {
@@ -316,6 +324,10 @@ fn on_click(
     }
     match act {
         Act::Resume => *screen = Screen::None,
+        Act::Style(i) => {
+            commands.insert_resource(crate::art_style::ArtStyleChoice(i as u32));
+            book.redraw = true;
+        }
         Act::Paper(i) => {
             *paper = super::PaperSize(i);
             paper.store();

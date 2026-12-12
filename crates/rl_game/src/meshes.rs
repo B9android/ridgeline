@@ -97,6 +97,7 @@ pub fn rgb(r: u8, g: u8, b: u8) -> [f32; 4] {
     [c.red, c.green, c.blue, 1.0]
 }
 
+#[derive(Clone)]
 pub struct Uniform {
     pub coat: [f32; 4],
     pub facings: [f32; 4],
@@ -290,4 +291,186 @@ pub fn french_hussar() -> Uniform {
 
 pub fn allied_dragoon() -> Uniform {
     Uniform { coat: rgb(170, 28, 32), facings: rgb(30, 40, 90), trousers: rgb(220, 216, 200), hat: rgb(178, 178, 186), headgear: Headgear::Helmet }
+}
+
+// ---------------------------------------------------------------------------
+// graphics: the regiment's command figures. Officers, drummers, sappers and
+// the colour-bearer stand in their regulation places around the men (see
+// `command.rs`). Same frame and scale as `soldier`.
+
+/// A faceted cylinder along +Y, base centred at `base`.
+fn cylinder(m: &mut MeshBuilder, t: &Transform, base: Vec3, radius: f32, height: f32, sides: u32, side_col: [f32; 4], cap_col: [f32; 4]) {
+    let ring = |a: f32, y: f32| t.transform_point(base + Vec3::new(a.cos() * radius, y, a.sin() * radius));
+    let top = t.transform_point(base + Vec3::Y * height);
+    let bot = t.transform_point(base);
+    for s in 0..sides {
+        let a0 = s as f32 / sides as f32 * std::f32::consts::TAU;
+        let a1 = (s + 1) as f32 / sides as f32 * std::f32::consts::TAU;
+        m.quad(ring(a0, 0.0), ring(a0, height), ring(a1, height), ring(a1, 0.0), side_col);
+        m.tri(ring(a1, height), ring(a0, height), top, cap_col);
+        m.tri(ring(a0, 0.0), ring(a1, 0.0), bot, cap_col);
+    }
+}
+
+/// Legs, coat and head shared by the unarmed command figures.
+fn body(m: &mut MeshBuilder, u: &Uniform, coat: [f32; 4], boots: bool) {
+    let t = Transform::IDENTITY;
+    let black = rgb(20, 18, 16);
+    let skin = rgb(222, 178, 150);
+    let low = if boots { 0.26 } else { 0.22 };
+    m.cuboid(&t, Vec3::new(-0.09, low, 0.0), Vec3::new(0.07, low, 0.08), black);
+    m.cuboid(&t, Vec3::new(0.09, low, 0.0), Vec3::new(0.07, low, 0.08), black);
+    let thigh = if boots { 0.66 } else { 0.6 };
+    let th = if boots { 0.13 } else { 0.17 };
+    m.cuboid(&t, Vec3::new(-0.09, thigh, 0.0), Vec3::new(0.075, th, 0.085), u.trousers);
+    m.cuboid(&t, Vec3::new(0.09, thigh, 0.0), Vec3::new(0.075, th, 0.085), u.trousers);
+    m.cuboid(&t, Vec3::new(0.0, 1.06, 0.0), Vec3::new(0.2, 0.3, 0.12), coat);
+    m.cuboid(&t, Vec3::new(0.0, 0.8, 0.08), Vec3::new(0.18, 0.08, 0.05), u.facings);
+    m.cuboid(&t, Vec3::new(0.0, 1.48, 0.0), Vec3::new(0.1, 0.11, 0.1), skin);
+}
+
+const GOLD: (u8, u8, u8) = (214, 176, 70);
+
+/// A company officer: no musket or pack, gold epaulettes and gorget, a sash
+/// (crimson for the allies), sword drawn and sloped on the right shoulder.
+pub fn officer(u: &Uniform, allied: bool) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let gold = rgb(GOLD.0, GOLD.1, GOLD.2);
+    let steel = rgb(196, 196, 204);
+    body(&mut m, u, u.coat, true);
+    // Epaulettes, gorget, sash.
+    m.cuboid(&t, Vec3::new(-0.2, 1.34, 0.0), Vec3::new(0.07, 0.025, 0.07), gold);
+    m.cuboid(&t, Vec3::new(0.2, 1.34, 0.0), Vec3::new(0.07, 0.025, 0.07), gold);
+    m.cuboid(&t, Vec3::new(0.0, 1.3, -0.125), Vec3::new(0.06, 0.03, 0.01), gold);
+    let sash = if allied { rgb(150, 24, 40) } else { rgb(240, 238, 228) };
+    m.cuboid(&t, Vec3::new(0.0, 0.88, 0.0), Vec3::new(0.205, 0.04, 0.125), sash);
+    // Left arm at the scabbard, right arm bent with the sword at the slope.
+    m.cuboid(&t, Vec3::new(-0.25, 1.05, 0.0), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    let scab = Transform::from_xyz(-0.22, 0.6, 0.08).with_rotation(Quat::from_rotation_x(-0.35));
+    m.cuboid(&scab, Vec3::ZERO, Vec3::new(0.015, 0.3, 0.02), rgb(30, 26, 22));
+    let arm = Transform::from_xyz(0.26, 1.08, -0.08).with_rotation(Quat::from_rotation_x(0.5));
+    m.cuboid(&arm, Vec3::ZERO, Vec3::new(0.055, 0.22, 0.06), u.coat);
+    let sword = Transform::from_xyz(0.27, 1.45, 0.02).with_rotation(Quat::from_rotation_x(-0.35));
+    m.cuboid(&sword, Vec3::ZERO, Vec3::new(0.012, 0.42, 0.025), steel);
+    m.cuboid(&t, Vec3::new(0.27, 1.02, -0.18), Vec3::new(0.04, 0.012, 0.03), gold);
+    let hat = Uniform { hat: u.hat, coat: u.coat, facings: u.facings, trousers: u.trousers, headgear: u.headgear };
+    headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), &hat, gold);
+    m.build()
+}
+
+/// A drummer, drum slung on the left thigh, sticks raised. The drummer's
+/// coat is laced across the chest; the allied drummer wears reversed colours
+/// (a coat of the facing colour). The sticks and forearms are the only
+/// vertices ahead of z = -0.18 above y = 1.02, which the shader beats.
+pub fn drummer(u: &Uniform, allied: bool) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let coat = if allied { u.facings } else { u.coat };
+    let lace = if allied { u.coat } else { rgb(236, 210, 90) };
+    body(&mut m, u, coat, false);
+    for k in 0..4 {
+        m.cuboid(&t, Vec3::new(0.0, 0.92 + k as f32 * 0.1, -0.122), Vec3::new(0.17, 0.018, 0.006), lace);
+    }
+    // Upper arms down, forearms forward over the drum.
+    m.cuboid(&t, Vec3::new(-0.25, 1.12, -0.02), Vec3::new(0.055, 0.16, 0.06), coat);
+    m.cuboid(&t, Vec3::new(0.25, 1.12, -0.02), Vec3::new(0.055, 0.16, 0.06), coat);
+    m.cuboid(&t, Vec3::new(-0.2, 1.05, -0.14), Vec3::new(0.045, 0.045, 0.12), coat);
+    m.cuboid(&t, Vec3::new(0.2, 1.05, -0.14), Vec3::new(0.045, 0.045, 0.12), coat);
+    // The drum: brass shell, painted hoops, white head.
+    let drum = Transform::from_xyz(-0.04, 0.7, -0.3).with_rotation(Quat::from_rotation_x(-0.25));
+    let shell = if allied { u.facings } else { rgb(176, 140, 64) };
+    cylinder(&mut m, &drum, Vec3::ZERO, 0.19, 0.3, 8, shell, rgb(236, 232, 220));
+    cylinder(&mut m, &drum, Vec3::new(0.0, 0.27, 0.0), 0.2, 0.04, 8, u.coat, rgb(236, 232, 220));
+    // Sticks.
+    let wood = rgb(150, 112, 70);
+    for x in [-0.1f32, 0.1] {
+        let s = Transform::from_xyz(x, 1.1, -0.3).with_rotation(Quat::from_rotation_x(-1.1) * Quat::from_rotation_z(x * 2.0));
+        m.cuboid(&s, Vec3::ZERO, Vec3::new(0.01, 0.15, 0.01), wood);
+    }
+    headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), u, lace);
+    m.build()
+}
+
+/// A French sapper: bearskin, beard, white leather apron, axe on the
+/// shoulder. They march at the head of the column.
+pub fn sapper(u: &Uniform) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    body(&mut m, u, u.coat, false);
+    m.cuboid(&t, Vec3::new(0.0, 0.85, -0.13), Vec3::new(0.17, 0.33, 0.01), rgb(238, 232, 214));
+    m.cuboid(&t, Vec3::new(0.0, 1.4, -0.1), Vec3::new(0.09, 0.06, 0.02), rgb(40, 28, 20));
+    m.cuboid(&t, Vec3::new(-0.25, 1.05, -0.02), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    m.cuboid(&t, Vec3::new(0.25, 1.05, -0.02), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    let haft = Transform::from_xyz(0.3, 1.35, 0.05).with_rotation(Quat::from_rotation_z(-0.25));
+    m.cuboid(&haft, Vec3::ZERO, Vec3::new(0.02, 0.45, 0.02), rgb(110, 70, 38));
+    m.cuboid(&haft, Vec3::new(0.08, 0.4, 0.0), Vec3::new(0.08, 0.06, 0.01), rgb(170, 170, 176));
+    let bearskin = Uniform { coat: u.coat, facings: rgb(200, 40, 40), trousers: u.trousers, hat: rgb(28, 22, 18), headgear: Headgear::Bearskin };
+    headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), &bearskin, rgb(200, 40, 40));
+    m.build()
+}
+
+/// The colour-bearer, both hands up at the pole of `colours` (which stands
+/// 0.3 m ahead of him), with no musket.
+pub fn colour_bearer(u: &Uniform) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    body(&mut m, u, u.coat, false);
+    m.cuboid(&t, Vec3::new(0.0, 1.08, -0.125), Vec3::new(0.035, 0.27, 0.01), rgb(240, 238, 228));
+    let l = Transform::from_xyz(-0.14, 1.15, -0.16).with_rotation(Quat::from_rotation_x(0.9) * Quat::from_rotation_z(-0.4));
+    m.cuboid(&l, Vec3::ZERO, Vec3::new(0.05, 0.22, 0.055), u.coat);
+    let r = Transform::from_xyz(0.12, 1.0, -0.16).with_rotation(Quat::from_rotation_x(0.9) * Quat::from_rotation_z(0.4));
+    m.cuboid(&r, Vec3::ZERO, Vec3::new(0.05, 0.22, 0.055), u.coat);
+    headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), u, rgb(GOLD.0, GOLD.1, GOLD.2));
+    m.build()
+}
+
+/// A mounted field officer in a bicorne: the battalion's chief, the
+/// adjutant, a squadron leader or the battery captain.
+pub fn mounted_officer(u: &Uniform, horse: [f32; 4]) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let black = rgb(20, 18, 16);
+    let skin = rgb(222, 178, 150);
+    let gold = rgb(GOLD.0, GOLD.1, GOLD.2);
+    for (x, z) in [(-0.18, -0.65), (0.18, -0.65), (-0.18, 0.6), (0.18, 0.6)] {
+        m.cuboid(&t, Vec3::new(x, 0.42, z), Vec3::new(0.06, 0.42, 0.07), horse);
+        m.cuboid(&t, Vec3::new(x, 0.05, z), Vec3::new(0.065, 0.05, 0.075), black);
+    }
+    m.cuboid(&t, Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.26, 0.28, 0.85), horse);
+    let neck = Transform::from_xyz(0.0, 1.45, -0.8).with_rotation(Quat::from_rotation_x(0.7));
+    m.cuboid(&neck, Vec3::ZERO, Vec3::new(0.13, 0.36, 0.17), horse);
+    m.cuboid(&t, Vec3::new(0.0, 1.72, -1.12), Vec3::new(0.11, 0.12, 0.28), horse);
+    m.cuboid(&t, Vec3::new(0.0, 1.1, 0.92), Vec3::new(0.05, 0.3, 0.06), black);
+    // Shabraque in the facing colour edged in gold.
+    m.cuboid(&t, Vec3::new(0.0, 1.38, 0.15), Vec3::new(0.31, 0.03, 0.4), gold);
+    m.cuboid(&t, Vec3::new(0.0, 1.4, 0.15), Vec3::new(0.29, 0.03, 0.37), u.facings);
+    // Rider: boots, coat, epaulettes, bicorne.
+    m.cuboid(&t, Vec3::new(-0.2, 1.2, 0.0), Vec3::new(0.06, 0.25, 0.09), black);
+    m.cuboid(&t, Vec3::new(0.2, 1.2, 0.0), Vec3::new(0.06, 0.25, 0.09), black);
+    m.cuboid(&t, Vec3::new(0.0, 1.75, 0.05), Vec3::new(0.19, 0.3, 0.12), u.coat);
+    m.cuboid(&t, Vec3::new(-0.19, 2.03, 0.05), Vec3::new(0.07, 0.025, 0.07), gold);
+    m.cuboid(&t, Vec3::new(0.19, 2.03, 0.05), Vec3::new(0.07, 0.025, 0.07), gold);
+    m.cuboid(&t, Vec3::new(0.0, 2.15, 0.05), Vec3::new(0.1, 0.1, 0.1), skin);
+    let hat = Uniform { coat: u.coat, facings: u.facings, trousers: u.trousers, hat: rgb(22, 22, 26), headgear: Headgear::Bicorne };
+    headgear(&mut m, Vec3::new(0.0, 2.15, 0.05), &hat, gold);
+    m.build()
+}
+
+/// A trumpeter on a grey: the cavalry's musician.
+pub fn trumpeter(u: &Uniform) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let grey = rgb(196, 192, 184);
+    let rev = Uniform { coat: u.facings, facings: u.coat, trousers: u.trousers, hat: u.hat, headgear: u.headgear };
+    let base = horseman(&rev, grey);
+    // Append a brass trumpet at the rider's right hip.
+    let t = Transform::from_xyz(0.24, 1.6, 0.0).with_rotation(Quat::from_rotation_x(1.2));
+    cylinder(&mut m, &t, Vec3::ZERO, 0.04, 0.3, 6, rgb(214, 176, 70), rgb(214, 176, 70));
+    merge(base, m.build())
+}
+
+/// Two meshes built by `MeshBuilder` as one.
+fn merge(mut a: Mesh, b: Mesh) -> Mesh {
+    a.merge(&b).expect("same attributes");
+    a
 }
