@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 pub mod artillery;
 pub mod campaign;
+pub mod territory;
 pub mod politics;
 pub mod combat;
 pub mod custom;

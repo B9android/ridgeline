@@ -192,8 +192,19 @@ fn town(sim: &Sim, p: Vec2, expanded: bool) -> Option<TipText> {
     if let Some((b, side, left)) = t.works {
         out += &format!("\nThe {} are building a {} ({left} h left)", side_name(side), b.name());
     }
-    if let Some((side, h)) = t.siege {
-        out += &format!("\nBesieged by the {} for {h} h", side_name(side));
+    // territory: why it is or is not falling, and what it would take.
+    let ti = c.towns.iter().position(|o| std::ptr::eq(o, t)).unwrap_or(0) as u32;
+    match sim.town_state(ti) {
+        Some(rl_sim::territory::TownState::Quiet) | None => {}
+        Some(st) => out += &format!("\n{}", st.describe(side_name)),
+    }
+    if t.owner != Some(PLAYER) {
+        out += &format!("\nTo take it: more foot or guns than its garrison, alone within {} m, for {} h", rl_sim::campaign::HOLD_M, t.capture_hours());
+    }
+    if let Some(k) = c.province_of(ti) {
+        let pr = &c.provinces[k];
+        let holder = pr.owner.map_or("held by nobody".to_string(), |s| format!("held by the {}", side_name(s)));
+        out += &format!("\n{} {} ({holder})", if pr.seat == ti { "Seat of" } else { "In" }, pr.name);
     }
     let mut tip = TipText { title: t.name.clone(), body: out, ..default() };
     if let Some(e) = lore::entry(if t.siege.is_some() { "siege" } else { "town" }) {

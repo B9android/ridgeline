@@ -808,6 +808,76 @@ pub fn pairings(stats: &[PathStats; 5]) -> Vec<(&'static str, &'static str, u32,
 /// barracks, and the towns nearest it. A marshal of the given doctrine path
 /// runs each side: adopting doctrine as points come in, building, raising
 /// regiments and marching on towns; it fights when the armies meet.
+/// Capture drill: the smallest test of taking ground. A French battalion
+/// and a squadron stand a kilometre from an unheld village; an Allied
+/// light battalion waits beyond it, near enough to contest the place if it
+/// is sent in. Nobody is run by a marshal: both sides are for the player
+/// (or a test) to order. Towns, provinces, sieges, raids and the purse
+/// work as on campaign; the battle systems run every tick (no quiet minutes).
+///
+/// Returns the sim; the village is `capture_drill_target(&sim)`.
+pub fn capture_drill(world: Arc<World>) -> Sim {
+    use crate::Arm;
+    use crate::campaign::{Campaign, HOUR, Purse, Town};
+    let empty = Loadout::new(&[], 0).expect("empty loadout");
+    let armies = [Side::French, Side::Allied].map(|s| Army {
+        name: ["French Detachment", "Allied Detachment"][s.idx()].into(),
+        rules: empty.rules(),
+        loadout: empty.clone(),
+    });
+    let mut sim = Sim::new(world.clone(), ClockParams { start_s: 8 * 3600, day_of_year: 160, latitude_e2: 5068 }, armies);
+    let st = &world.settlements;
+    let towns: Vec<Town> = st
+        .iter()
+        .map(|t| {
+            let mut town = Town::new(t.name.clone(), t.pos, t.rank);
+            town.fortified = t.fortified;
+            town.garrison = town.max_garrison();
+            town
+        })
+        .collect();
+    let target = drill_village(&sim);
+    let tp = st[target].pos;
+    // Approach from whichever side is land; the enemy waits on the other.
+    let dir = [V2::from_int(1, 0), V2::from_int(-1, 0), V2::from_int(0, 1), V2::from_int(0, -1)]
+        .into_iter()
+        .find(|&d| sim.world.going_percent(tp - d.scale(fxi(1_000))) >= 45)
+        .unwrap_or(V2::from_int(0, 1));
+    let right = V2::local_to_world(dir, ONE, ZERO);
+    let start = on_land(&sim, tp - dir.scale(fxi(1_000)), tp);
+    sim.add_unit(Side::French, Arm::Infantry, "1er Bataillon, 9e Léger", start, dir, Formation::Column, 6, 100);
+    let horse = on_land(&sim, start + right.scale(fxi(150)), start);
+    sim.add_unit(Side::French, Arm::Cavalry, "2e Escadron, 5e Hussards", horse, dir, Formation::Column, 2, 60);
+    let wait = on_land(&sim, tp + dir.scale(fxi(1_400)), tp);
+    sim.add_unit(Side::Allied, Arm::Infantry, "Light Bn, KGL", wait, -dir, Formation::Line, 6, 60);
+    let provinces = crate::territory::provinces(&world, &towns);
+    let purse = Purse { recruits: 0, money: 0, points: 0, merit: 0 };
+    sim.campaign = Some(Campaign { towns, purse: [purse; 2], think_ticks: HOUR, provinces, ..Campaign::default() });
+    sim
+}
+
+/// The village the capture drill is about (an index into the campaign's towns).
+pub fn capture_drill_target(sim: &Sim) -> u32 {
+    drill_village(sim) as u32
+}
+
+/// An open, unwalled village with land on at least two sides: the first one
+/// in the world's order (deterministic from the seed).
+fn drill_village(sim: &Sim) -> usize {
+    let st = &sim.world.settlements;
+    (0..st.len())
+        .filter(|&i| st[i].rank == 1 && !st[i].fortified)
+        .find(|&i| {
+            [(1_000, 0), (-1_000, 0), (0, 1_000), (0, -1_000)]
+                .iter()
+                .filter(|&&(dx, dy)| sim.world.going_percent(st[i].pos + V2::from_int(dx, dy)) >= 45)
+                .count()
+                >= 2
+        })
+        .or_else(|| (0..st.len()).find(|&i| st[i].rank == 1))
+        .expect("a village")
+}
+
 pub fn campaign(world: Arc<World>, paths: [crate::campaign::Path; 2], divisions: u32) -> Sim {
     campaign_corps(world, paths, divisions, 1)
 }
@@ -867,8 +937,9 @@ pub fn campaign_corps(
         }
     }
     for h in [hf, ha] {
-        // Home towns rank as towns, whatever their size.
+        // Home towns rank as towns, whatever their size, and are garrisoned as such.
         towns[h].rank = 0;
+        towns[h].garrison = towns[h].max_garrison();
         towns[h].built[Building::Depot as usize] = true;
         towns[h].built[Building::Barracks as usize] = true;
     }
@@ -931,7 +1002,8 @@ pub fn campaign_corps(
     }
     let purse = Purse { recruits: 600, money: 600, points: 2, merit: 0 };
     let homes = [Some(hf as u32), Some(ha as u32)];
-    sim.campaign = Some(Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, homes, ..Campaign::default() });
+    let provinces = crate::territory::provinces(&world, &towns);
+    sim.campaign = Some(Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, homes, provinces, ..Campaign::default() });
     // M8: the marshals' orders ride as dispatches, each in two copies.
     sim.enable_dispatches(2);
     // M9: each corps has its baggage train, and the men their bread and shoes.
@@ -982,6 +1054,8 @@ pub fn by_name(world: Arc<World>, name: &str, args: &[String]) -> Option<Sim> {
 fn by_name_inner(world: Arc<World>, name: &str, args: &[String]) -> Option<Sim> {
     use crate::campaign::Path;
     match name {
+        // The sandbox's capture stage: march in, invest, take the village.
+        "capture" => Some(capture_drill(world)),
         "campaign" => {
             let fr = Path::parse(args.first()?)?;
             let al = Path::parse(args.get(1)?)?;

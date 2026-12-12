@@ -307,6 +307,10 @@ pub struct Campaign {
     /// M14: governments, national will, war aims, standing, and the
     /// demands and missions written to the player.
     pub politics: Option<crate::politics::Politics>,
+    /// The island's provinces and who holds them (see `territory`).
+    pub provinces: Vec<crate::territory::Province>,
+    /// (tick, province, new holder or none).
+    pub province_events: Vec<(u64, u32, Option<Side>)>,
 }
 
 impl Campaign {
@@ -444,6 +448,10 @@ impl Sim {
         if self.tick > 0 && self.tick.is_multiple_of(HOUR) {
             let hour = self.tick / HOUR;
             self.ownership_step();
+            let tick = self.tick;
+            if let Some(c) = self.campaign.as_mut() {
+                c.provinces_step(tick);
+            }
             self.economy_step(hour);
             self.supply_step();
             self.logistics_hour();
@@ -472,27 +480,16 @@ impl Sim {
     /// it raids it, cutting off its yield and supply for a day. A holder's
     /// own formed troops near the town lift any siege.
     fn ownership_step(&mut self) {
+        let Some(c) = self.campaign.as_ref() else { return };
+        let near: Vec<crate::territory::Near> = c.towns.iter().map(|t| self.near_town(t)).collect();
         let Some(c) = self.campaign.as_mut() else { return };
         for (ti, t) in c.towns.iter_mut().enumerate() {
             // Men near the town per side: (foot and guns, horse).
-            let mut near = [(0u32, 0u32); 2];
-            for b in &self.bns {
-                if b.alive > 0 && b.morale != Morale::Routing && b.pos.dist(t.pos) < fxi(HOLD_M) {
-                    let n = &mut near[b.side.idx()];
-                    if b.kind == Arm::Cavalry {
-                        n.1 += b.alive;
-                    } else {
-                        n.0 += b.alive;
-                    }
-                }
-            }
+            let near = near[ti];
             t.raided = t.raided.saturating_sub(1);
             let present = |s: Side| near[s.idx()].0 + near[s.idx()].1 > 0;
-            let alone = match (present(Side::French), present(Side::Allied)) {
-                (true, false) => Some(Side::French),
-                (false, true) => Some(Side::Allied),
-                _ => None,
-            };
+            // A few enemy scouts do not stop a siege (see `territory::alone`).
+            let alone = crate::territory::alone(&near);
             // The holder's men in the town: the garrison recovers, sieges lift.
             if let Some(o) = t.owner
                 && (alone == Some(o) || alone.is_none() && !present(o.foe()))
@@ -543,7 +540,16 @@ impl Sim {
 
     fn economy_step(&mut self, hour: u64) {
         let Some(c) = self.campaign.as_mut() else { return };
-        for t in &mut c.towns {
+        // A held province adds to the coin of every town of its holder's in it.
+        let mut bonus = vec![false; c.towns.len()];
+        for p in &c.provinces {
+            if let Some(o) = p.owner {
+                for &k in &p.towns {
+                    bonus[k as usize] = c.towns[k as usize].owner == Some(o);
+                }
+            }
+        }
+        for (k, t) in c.towns.iter_mut().enumerate() {
             if let Some((b, s, left)) = t.works {
                 t.works = if left <= 1 {
                     t.built[b as usize] = true;
@@ -556,6 +562,7 @@ impl Sim {
                 && t.raided == 0
             {
                 let (r, m) = t.yield_per_hour();
+                let m = if bonus[k] { m + m * crate::territory::PROVINCE_MONEY_PCT / 100 } else { m };
                 c.purse[s.idx()].recruits += r;
                 c.purse[s.idx()].money += m;
             }
@@ -566,8 +573,9 @@ impl Sim {
             for s in Side::BOTH {
                 let towns = c.towns.iter().filter(|t| t.owner == Some(s) && t.rank == 0).count() as u32;
                 let academies = c.towns.iter().filter(|t| t.owner == Some(s) && t.has(Building::Academy)).count() as u32;
+                let provinces = c.provinces_held(s) as u32;
                 let p = &mut c.purse[s.idx()];
-                p.merit += 4 + 2 * towns + 5 * academies;
+                p.merit += 4 + 2 * towns + 5 * academies + crate::territory::PROVINCE_MERIT * provinces;
                 p.points += p.merit / 10;
                 p.merit %= 10;
             }

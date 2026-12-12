@@ -55,6 +55,7 @@ pub struct EventLog {
     pub lines: VecDeque<(i64, String)>,
     morale: Vec<Morale>,
     towns: usize,
+    provinces: usize,
     captured: u64,
     in_contact: bool,
     /// polish: what was last seen of the quieter news (works dug, enemy
@@ -357,6 +358,15 @@ fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>, mut hurry: Res
             new.push(format!("{who} {}", c.towns[town as usize].name));
         }
         log.towns = c.events.len();
+        for &(_, k, side) in c.province_events.iter().skip(log.provinces) {
+            let name = &c.provinces[k as usize].name;
+            new.push(match side {
+                Some(s) if s == PLAYER => format!("We hold {name}"),
+                Some(_) => format!("The enemy holds {name}"),
+                None => format!("{name} is held by nobody now"),
+            });
+        }
+        log.provinces = c.province_events.len();
         for t in &c.towns {
             if t.owner == Some(PLAYER) && t.siege.is_some_and(|(w, h)| w != PLAYER && h == 1) {
                 new.push(format!("{} is under siege", t.name));

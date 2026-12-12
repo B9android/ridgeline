@@ -412,8 +412,8 @@ pub static ENTRIES: &[Entry] = &[
         "siege",
         Campaign,
         "Siege",
-        "A town ringed by the enemy, its garrison wasting.",
-        "Enemy troops around a town besiege it; its garrison shrinks each hour until it falls.",
+        "A town ringed by the enemy, its garrison cut off.",
+        "Foot or guns stronger than the garrison, alone near the town, besiege it; after the town's siege hours it falls. Its holder's own troops lift the siege.",
         "Vauban's methods of siege made the fall of a fortress a matter of weeks and engineering."
     ),
     e!(

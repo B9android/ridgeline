@@ -170,7 +170,10 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
             return sim;
         }
         let world = std::sync::Arc::new(rl_world::World::generate_with(launch.world, launch.settings));
-        let mut sim = if name == "campaign" || name == "oob" {
+        let mut sim = if name == "capture" {
+            // The sandbox's capture stage (`--scenario capture`).
+            scenario::capture_drill(world)
+        } else if name == "campaign" || name == "oob" {
             scenario::by_name(world, name, args).expect("campaign paths: fire, shock or guns; or a valid order of battle")
         } else if launch.scenario == "march" {
             scenario::meeting(world, 2)
