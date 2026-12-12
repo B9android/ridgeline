@@ -348,14 +348,36 @@ impl World {
         let b = self.settlements.get(1).map(|s| s.pos).unwrap_or(c);
         let dir = (a - b).norm();
         let dir = if dir == V2::ZERO { V2::from_int(0, 1) } else { dir };
-        // Walk from the second town toward the first until on open, dry ground.
-        let mut p = b + dir.scale(fxi(500));
-        for _ in 0..40 {
-            if matches!(self.ground_at(p), Ground::Grass | Ground::Field | Ground::Road | Ground::Pasture) {
-                break;
+        // history: the towns may now stand on a crooked coast. Walk from the
+        // second town toward the first and take the spot with the most open,
+        // dry ground within 400 m, so a small army deploys on land.
+        let open = |q: V2| matches!(self.ground_at(q), Ground::Grass | Ground::Field | Ground::Road | Ground::Pasture | Ground::Heath | Ground::Orchard);
+        let dry = |q: V2| !self.ground_at(q).is_water() && !matches!(self.ground_at(q), Ground::Marsh | Ground::Swamp | Ground::Beach);
+        let mut best: Option<(i64, V2)> = None;
+        let span: i64 = (a - b).len().to_num::<i64>().max(600);
+        let right = V2::local_to_world(dir, rl_core::ONE, rl_core::ZERO);
+        for step in 0..=(span / 60).min(160) {
+            for lat in [0i64, -300, 300, -600, 600] {
+                let q = b + dir.scale(fxi(300 + step * 60)) + right.scale(fxi(lat));
+                if !open(q) {
+                    continue;
+                }
+                // The whole deployment must stand on dry ground: 400 m either
+                // side, from 120 m behind to 680 m ahead of the site.
+                let mut score = 0i64;
+                for fw in (-120i64..=680).step_by(80) {
+                    for rt in (-400i64..=400).step_by(100) {
+                        let r = q + dir.scale(fxi(fw)) + right.scale(fxi(rt));
+                        score += dry(r) as i64 * 2 + open(r) as i64;
+                    }
+                }
+                let score = score * 100 - lat.abs() / 10 - step;
+                if best.is_none_or(|bb| score > bb.0) {
+                    best = Some((score, q));
+                }
             }
-            p += dir.scale(fxi(60));
         }
+        let p = best.map_or(b + dir.scale(fxi(500)), |bb| bb.1);
         (p, dir)
     }
 }

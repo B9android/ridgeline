@@ -73,6 +73,14 @@ pub fn spawn_landmarks(
     for f in &world.forts {
         fort(chunks.at(f.x as f32, f.y as f32), world, origin, f);
     }
+    // history: piers and the boats tied up at them; standing stones, holy
+    // wells and battle memorials.
+    for (i, h) in world.harbours.iter().enumerate() {
+        harbour(chunks.at(h.x as f32, h.y as f32), world, origin, h, i as u64);
+    }
+    for (i, f) in world.features.iter().enumerate() {
+        feature_mark(chunks.at(f.x as f32, f.y as f32), world, origin, f, i as u64);
+    }
     chunks.spawn(commands, meshes, mat);
     let mut herds = Chunks::default();
     for (i, h) in world.herds.iter().enumerate() {
@@ -174,7 +182,15 @@ fn building(mb: &mut MeshBuilder, world: &World, origin: &Origin, b: &Building, 
     let (hl, hw) = (b.half_l_dm as f32 / 10.0, b.half_w_dm as f32 / 10.0);
     let (eave, ridge) = (b.eave_dm as f32 / 10.0, b.ridge_dm as f32 / 10.0);
     let plaster = [rgb(232, 224, 204), rgb(214, 200, 172), rgb(206, 192, 170), rgb(226, 214, 190)][(r % 4) as usize];
-    let stone = [rgb(196, 186, 170), rgb(178, 170, 156)][((r >> 4) % 2) as usize];
+    // history: walls are built of the stone under them (brick on the clays).
+    let (bx, by) = b.centre_m();
+    let rock = world.rock_at_m(bx as i64, by as i64);
+    let [sr, sg, sb] = rock.stone_rgb();
+    let shade = [1.0, 0.92][((r >> 4) % 2) as usize];
+    let stone = {
+        let c = rgb(sr, sg, sb);
+        [c[0] * shade, c[1] * shade, c[2] * shade, 1.0]
+    };
     let tiles = [rgb(156, 64, 46), rgb(130, 60, 44), rgb(112, 70, 52)][((r >> 8) % 3) as usize];
     let slate = rgb(84, 86, 94);
     let thatch = rgb(150, 128, 82);
@@ -240,6 +256,94 @@ fn building(mb: &mut MeshBuilder, world: &World, origin: &Origin, b: &Building, 
             }
         }
         BuildingKind::Barracks | BuildingKind::Warehouse => gabled(mb, &t, hl, hw, base, eave, ridge, stone, slate),
+        BuildingKind::Ruin => {
+            // Roofless walls, broken to different heights, grown green at the foot.
+            let moss = [stone[0] * 0.75, stone[1] * 0.85, stone[2] * 0.7, 1.0];
+            let t_w = 0.35;
+            let hs = [eave, eave * 0.55, eave * 0.85, eave * 0.3];
+            let k = (r % 4) as usize;
+            let walls = [
+                (Vec3::new(0.0, 0.0, hw - t_w), Vec3::new(hl, 0.0, t_w)),
+                (Vec3::new(0.0, 0.0, -hw + t_w), Vec3::new(hl, 0.0, t_w)),
+                (Vec3::new(hl - t_w, 0.0, 0.0), Vec3::new(t_w, 0.0, hw)),
+                (Vec3::new(-hl + t_w, 0.0, 0.0), Vec3::new(t_w, 0.0, hw)),
+            ];
+            for (i, (c, h)) in walls.iter().enumerate() {
+                let wh = hs[(i + k) % 4].max(0.6);
+                // A gap in one wall: two stubs.
+                if i == (k + 1) % 4 && hl > 3.0 {
+                    let stub = Vec3::new(h.x * 0.3, wh / 2.0, h.z);
+                    mb.cuboid(&t, *c + Vec3::new(-h.x * 0.65, base + wh / 2.0, 0.0), stub, stone);
+                    mb.cuboid(&t, *c + Vec3::new(h.x * 0.65, base + wh * 0.3, 0.0), Vec3::new(stub.x, wh * 0.3, stub.z), stone);
+                    continue;
+                }
+                mb.cuboid(&t, *c + Vec3::new(0.0, base + wh / 2.0, 0.0), Vec3::new(h.x, wh / 2.0, h.z), stone);
+            }
+            // Rubble and nettles inside.
+            mb.cuboid(&t, Vec3::new(0.0, base + 0.25, 0.0), Vec3::new(hl * 0.8, 0.25, hw * 0.8), moss);
+        }
+        BuildingKind::Keep => {
+            let ruined = ridge < eave;
+            if hw < 1.5 {
+                // A stretch of curtain wall with its merlons.
+                mb.cuboid(&t, Vec3::new(0.0, base + eave / 2.0, 0.0), Vec3::new(hl, eave / 2.0, hw), stone);
+                let n = (hl / 1.2) as i32;
+                for i in 0..n {
+                    let x = -hl + 0.6 + i as f32 * 2.4;
+                    if x < hl {
+                        mb.cuboid(&t, Vec3::new(x, base + eave + 0.45, 0.0), Vec3::new(0.5, 0.45, hw), stone);
+                    }
+                }
+            } else {
+                mb.cuboid(&t, Vec3::new(0.0, base + eave / 2.0, 0.0), Vec3::new(hl, eave / 2.0, hw), stone);
+                // Corner turrets.
+                for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    let top = if ruined && sx * sz > 0.0 { eave * 0.7 } else { eave + 2.0 };
+                    mb.cuboid(&t, Vec3::new(sx * (hl - 0.8), base + top / 2.0, sz * (hw - 0.8)), Vec3::new(1.4, top / 2.0, 1.4), stone);
+                }
+                if ruined {
+                    // A jagged top and a fallen corner.
+                    mb.cuboid(&t, Vec3::new(hl * 0.3, base + eave + 1.2, hw * 0.5), Vec3::new(hl * 0.6, 1.2, hw * 0.4), stone);
+                } else {
+                    let n = (hl / 1.1) as i32;
+                    for i in 0..n {
+                        let x = -hl + 0.6 + i as f32 * 2.2;
+                        for z in [-hw, hw] {
+                            mb.cuboid(&t, Vec3::new(x, base + eave + 0.5, z * 0.96), Vec3::new(0.45, 0.5, 0.3), stone);
+                        }
+                    }
+                    // A banner pole.
+                    mb.cuboid(&t, Vec3::new(0.0, base + eave + 3.0, 0.0), Vec3::new(0.08, 3.0, 0.08), timber);
+                    mb.cuboid(&t, Vec3::new(1.0, base + eave + 5.2, 0.0), Vec3::new(0.9, 0.5, 0.04), rgb(150, 36, 32));
+                }
+            }
+        }
+        BuildingKind::Cloister => gabled(mb, &t, hl, hw, base, eave, ridge, stone, tiles),
+        BuildingKind::MineHead => {
+            // A shed, a timber headframe over the shaft, and the spoil heap.
+            gabled(mb, &t, hl * 0.6, hw, base, eave, ridge, timber, slate);
+            let fx = hl * 0.75;
+            for sz in [-1.0, 1.0] {
+                let leg = Transform::from_translation(p(fx, base + 3.5, sz * 1.2)).with_rotation(t.rotation * Quat::from_rotation_x(sz * 0.18));
+                mb.cuboid(&leg, Vec3::ZERO, Vec3::new(0.18, 3.6, 0.18), timber);
+            }
+            mb.cuboid(&t, Vec3::new(fx, base + 7.0, 0.0), Vec3::new(0.25, 0.25, 1.6), timber);
+            mb.cone(p(-hl - 4.0, base - 0.2, hw + 2.0), 5.5, 3.2, 7, (r % 7) as f32, rgb(74, 66, 60));
+        }
+        BuildingKind::Lighthouse => {
+            // A white tower tapering in stages, a lantern and a red cap.
+            let rad = hl.max(hw);
+            let stages = 5;
+            for i in 0..stages {
+                let f = i as f32 / stages as f32;
+                let h0 = eave * f;
+                let rr = rad * (1.0 - 0.35 * f);
+                let band = if i % 2 == 0 { rgb(236, 232, 222) } else { rgb(170, 52, 44) };
+                mb.cuboid(&t, Vec3::new(0.0, base + h0 + eave / stages as f32 / 2.0, 0.0), Vec3::new(rr, eave / stages as f32 / 2.0, rr), band);
+            }
+            mb.cuboid(&t, Vec3::new(0.0, base + eave + 1.2, 0.0), Vec3::new(rad * 0.5, 1.2, rad * 0.5), rgb(250, 226, 150));
+            mb.cone(p(0.0, base + eave + 2.4, 0.0), rad * 0.7, ridge - eave, 8, 0.0, rgb(150, 40, 36));
+        }
         BuildingKind::Magazine => {
             mb.cuboid(&t, Vec3::new(0.0, (base + eave) / 2.0, 0.0), Vec3::new(hl, (base + eave) / 2.0, hw), rgb(150, 140, 126));
             gabled(mb, &t, hl * 0.95, hw * 0.95, base + 0.1, eave, ridge, rgb(150, 140, 126), slate);
@@ -396,5 +500,105 @@ fn herd(mb: &mut MeshBuilder, world: &World, origin: &Origin, h: &rl_world::Herd
                 mb.cuboid(&t, Vec3::new(0.7, 1.35, 0.0), Vec3::new(0.12, 0.3, 0.1), c);
             }
         }
+    }
+}
+
+/// A pier from the shore to the pier head, with boats moored along it.
+fn harbour(mb: &mut MeshBuilder, world: &World, origin: &Origin, h: &rl_world::Harbour, id: u64) {
+    use rl_world::HarbourKind;
+    let (sx, sy, ex, ey) = (h.sx as f32, h.sy as f32, h.x as f32, h.y as f32);
+    let len = ((ex - sx).powi(2) + (ey - sy).powi(2)).sqrt().max(6.0);
+    let dir = Vec3::new(ex - sx, 0.0, -(ey - sy)).normalize_or(Vec3::X);
+    let (mx, my) = ((sx + ex) / 2.0, (sy + ey) / 2.0);
+    let stone = h.kind == HarbourKind::Port;
+    let deck = world.height_f32(sx, sy).max(0.0) + if stone { 1.6 } else { 1.1 };
+    let t = Transform::from_translation(to3(origin, mx, my, deck)).with_rotation(Quat::from_rotation_arc(Vec3::X, dir));
+    let hw = match h.kind {
+        HarbourKind::Port => 5.0,
+        HarbourKind::Quay => 3.0,
+        HarbourKind::Cove => 1.2,
+    };
+    let half = len / 2.0 + 4.0;
+    if stone {
+        // A stone mole down to the sea bed.
+        let depth = h.depth_cm as f32 / 100.0 + deck + 1.0;
+        mb.cuboid(&t, Vec3::new(0.0, -depth / 2.0, 0.0), Vec3::new(half, depth / 2.0, hw), rgb(150, 142, 128));
+        mb.cuboid(&t, Vec3::new(0.0, 0.05, 0.0), Vec3::new(half, 0.06, hw * 0.9), rgb(168, 160, 142));
+    } else {
+        mb.cuboid(&t, Vec3::new(0.0, 0.0, 0.0), Vec3::new(half, 0.15, hw), rgb(112, 84, 58));
+        let n = (len / 5.0) as i32;
+        for k in 0..=n {
+            let x = -half + k as f32 * 5.0;
+            for z in [-hw, hw] {
+                mb.cuboid(&t, Vec3::new(x, -2.5, z), Vec3::new(0.18, 2.6, 0.18), rgb(84, 64, 46));
+            }
+        }
+    }
+    // Boats alongside: hulls with a mast, a few sizes.
+    let r = mix64(world.params.seed ^ id.wrapping_mul(0xB0A7));
+    for b in 0..h.berths.min(6) as u32 {
+        let side = if b % 2 == 0 { 1.0 } else { -1.0 };
+        let along = half - 6.0 - (b / 2) as f32 * 11.0;
+        if along < -half {
+            break;
+        }
+        let big = stone && b < 2;
+        let (bl, bw, mast) = if big { (9.0, 2.4, 11.0) } else { (3.6 + ((r >> (b * 3)) % 3) as f32, 1.1, 4.5) };
+        let c = Vec3::new(along, -deck + 0.35 + world.height_f32(mx, my).min(0.0) * 0.0, side * (hw + bw + 0.4));
+        let hull = [rgb(70, 52, 38), rgb(40, 52, 70), rgb(110, 40, 34), rgb(60, 70, 54)][((r >> (b * 5)) % 4) as usize];
+        mb.cuboid(&t, c, Vec3::new(bl / 2.0, 0.45, bw / 2.0), hull);
+        mb.cuboid(&t, c + Vec3::new(bl / 2.0 + 0.6, 0.15, 0.0), Vec3::new(0.7, 0.3, bw / 3.0), hull);
+        mb.cuboid(&t, c + Vec3::new(0.0, 0.5, 0.0), Vec3::new(bl / 2.0 - 0.3, 0.06, bw / 2.0 - 0.15), rgb(150, 120, 84));
+        mb.cuboid(&t, c + Vec3::new(0.0, mast / 2.0 + 0.5, 0.0), Vec3::new(0.09, mast / 2.0, 0.09), rgb(90, 70, 50));
+        if big {
+            mb.cuboid(&t, c + Vec3::new(1.0, mast * 0.8, 0.0), Vec3::new(0.06, 0.06, 2.6), rgb(90, 70, 50));
+        }
+    }
+}
+
+/// The marks on the ground of the named landmarks.
+fn feature_mark(mb: &mut MeshBuilder, world: &World, origin: &Origin, f: &rl_world::Feature, id: u64) {
+    use rl_world::FeatureKind;
+    let (x, y) = (f.x as f32, f.y as f32);
+    let ground = |x: f32, y: f32| world.height_f32(x, y);
+    let r = mix64(world.params.seed ^ id.wrapping_mul(0x57_0E5));
+    let grey = rgb(150, 148, 140);
+    match f.kind {
+        FeatureKind::Stones => {
+            // A ring of uprights, one fallen, and a tall king stone outside.
+            let n = 9 + (r % 5) as i32;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * TAU;
+                let (px, py) = (x + a.cos() * 9.0, y + a.sin() * 9.0);
+                let h = 1.4 + ((r >> k) % 4) as f32 * 0.4;
+                let t = Transform::from_translation(to3(origin, px, py, ground(px, py))).with_rotation(Quat::from_rotation_y(-a));
+                if k == 2 {
+                    mb.cuboid(&t, Vec3::new(0.0, 0.3, 0.0), Vec3::new(h / 2.0, 0.3, 0.4), grey);
+                } else {
+                    mb.cuboid(&t, Vec3::new(0.0, h / 2.0, 0.0), Vec3::new(0.35, h / 2.0, 0.55), grey);
+                }
+            }
+            let (kx, ky) = (x + 15.0, y + 4.0);
+            let t = Transform::from_translation(to3(origin, kx, ky, ground(kx, ky)));
+            mb.cuboid(&t, Vec3::new(0.0, 1.6, 0.0), Vec3::new(0.5, 1.6, 0.7), grey);
+        }
+        FeatureKind::Well => {
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cone(t.translation, 1.3, 0.8, 8, 0.0, grey);
+            mb.cuboid(&t, Vec3::new(0.0, 1.4, 0.0), Vec3::new(0.08, 0.8, 1.2), rgb(96, 74, 52));
+        }
+        FeatureKind::Battlefield => {
+            // A memorial obelisk on the field.
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cuboid(&t, Vec3::new(0.0, 0.4, 0.0), Vec3::new(1.2, 0.4, 1.2), grey);
+            mb.cuboid(&t, Vec3::new(0.0, 2.6, 0.0), Vec3::new(0.45, 1.8, 0.45), rgb(196, 190, 176));
+            mb.cone(t.translation + Vec3::Y * 4.4, 0.6, 0.8, 4, FRAC_PI_4, rgb(196, 190, 176));
+        }
+        FeatureKind::Peak => {
+            // A summit cairn.
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cone(t.translation, 1.6, 2.0, 6, 0.0, grey);
+        }
+        _ => {}
     }
 }

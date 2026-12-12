@@ -26,7 +26,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use rl_sim::campaign::Path;
-use rl_world::{World, WorldParams};
+use rl_world::{GenSettings, PRESETS, SLIDERS, World, WorldParams};
 
 pub struct MenuPlugin;
 
@@ -77,6 +77,8 @@ enum Page {
     #[default]
     Title,
     Campaign,
+    /// history: shape the island: presets and the generation sliders.
+    Island,
     Battle,
     Load,
 }
@@ -95,6 +97,8 @@ struct Model {
     sky: usize,
     battle: usize,
     auto: bool,
+    /// history: how the island is generated.
+    settings: GenSettings,
     saves: Vec<saves::SaveInfo>,
     /// The save list's first row shown.
     scroll: usize,
@@ -113,6 +117,7 @@ impl Default for Model {
             sky: 0,
             battle: 0,
             auto: false,
+            settings: GenSettings::default(),
             saves: vec![],
             scroll: 0,
         }
@@ -132,6 +137,7 @@ enum Act {
     Page(Page),
     Continue,
     Quit,
+    Settings,
     SeedStep(i64),
     SeedRandom,
     Size(usize),
@@ -147,6 +153,9 @@ enum Act {
     Scroll(i32),
     /// Open the handbook.
     Handbook,
+    Preset(usize),
+    /// Move slider `0` by `1` stops.
+    Slide(usize, i32),
 }
 
 #[derive(Component)]
@@ -160,8 +169,10 @@ struct SurveyNote;
 #[derive(Resource)]
 struct Survey {
     image: Handle<Image>,
-    shown: Option<(u64, i64)>,
-    task: Option<((u64, i64), Task<Vec<u8>>)>,
+    shown: Option<(u64, i64, GenSettings)>,
+    task: Option<((u64, i64, GenSettings), Task<(Vec<u8>, String)>)>,
+    /// The surveyed island's history, in a few lines.
+    story: String,
 }
 
 const PREVIEW: usize = 640;
@@ -173,7 +184,14 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
 ) {
     model.saves = saves::list();
-    model.page = Page::Title;
+    // `--menu-page island` opens straight on the island page (for screenshots).
+    let args: Vec<String> = std::env::args().collect();
+    let start = args.iter().position(|a| a == "--menu-page").and_then(|i| args.get(i + 1));
+    model.page = match start.map(String::as_str) {
+        Some("island") => Page::Island,
+        Some("campaign") => Page::Campaign,
+        _ => Page::Title,
+    };
     let mut img = Image::new_fill(
         Extent3d {
             width: PREVIEW as u32,
@@ -196,6 +214,7 @@ fn setup(
         image: image.clone(),
         shown: None,
         task: None,
+        story: String::new(),
     });
     commands.spawn((Camera2d, DespawnOnExit(AppState::Menu)));
     let f = &*fonts;
@@ -277,6 +296,7 @@ fn rebuild(
     commands.entity(root).with_children(|p| match model.page {
         Page::Title => title(p, f, &model),
         Page::Campaign => campaign(p, f, &model),
+        Page::Island => island(p, f, &model),
         Page::Battle => battle(p, f, &model),
         Page::Load => load(p, f, &model),
     });
@@ -370,6 +390,7 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         col.clone(),
         Act::Page(Page::Load),
     );
+    button_with(p, &f.title, "Settings", 24.0, PaperButton::default(), col.clone(), Act::Settings);
     button_with(
         p,
         &f.title,
@@ -464,6 +485,21 @@ fn campaign(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         ));
         button(r, &f.body, "›", 16.0, Act::SeedStep(1));
         button(r, &f.body, "Another island", 15.0, Act::SeedRandom);
+    });
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        column_gap: px(8),
+        margin: UiRect::top(px(5)),
+        ..default()
+    })
+    .with_children(|r| {
+        button(r, &f.body, "Shape the island…", 15.0, Act::Page(Page::Island));
+        let what = match m.settings.preset() {
+            Some(i) => PRESETS[i].0.to_string(),
+            None => "Your own island".to_string(),
+        };
+        r.spawn(label(&f.body, what, 14.0, INK_SOFT));
     });
     p.spawn(Node {
         height: px(5),
@@ -716,6 +752,7 @@ fn on_click(
     mut next: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
     mut screen: ResMut<crate::hud::screens::Screen>,
+    mut settings: ResMut<crate::hud::settings::SettingsOpen>,
 ) {
     let Ok((&act, state)) = acts.get(click.entity) else {
         return;
@@ -750,6 +787,7 @@ fn on_click(
                 .clamp(0, m.saves.len().saturating_sub(1) as i64) as usize
         }
         Act::Handbook => *screen = crate::hud::screens::Screen::Handbook,
+        Act::Settings => settings.0 = true,
         Act::Quit => {
             exit.write(AppExit::Success);
         }
@@ -763,6 +801,12 @@ fn on_click(
         Act::Sky(i) => m.sky = i,
         Act::Battle(i) => m.battle = i,
         Act::Auto(a) => m.auto = a,
+        Act::Preset(i) => m.settings = GenSettings::preset_or_parse(PRESETS[i].0).unwrap_or_default(),
+        Act::Slide(i, d) => {
+            let sl = &SLIDERS[i];
+            let at = (m.settings.stop(i) as i32 + d).clamp(0, 4) as usize;
+            m.settings.set(sl.key, sl.stops[at].0);
+        }
         Act::Begin => {
             configure(m, &mut launch);
             next.set(AppState::Loading);
@@ -781,17 +825,18 @@ fn start_load(launch: &mut Launch, save: &saves::SaveInfo) {
 fn configure(m: &Model, launch: &mut Launch) {
     launch.world = WorldParams {
         seed: m.seed,
-        size_m: if m.page == Page::Campaign {
+        size_m: if matches!(m.page, Page::Campaign | Page::Island) {
             SIZES[m.size].1
         } else {
             12_288
         },
         spacing_m: 16,
     };
+    launch.settings = m.settings;
     launch.weather = SKIES[m.sky].1.map(str::to_string);
     launch.load = None;
     match m.page {
-        Page::Campaign => {
+        Page::Campaign | Page::Island => {
             launch.scenario = "campaign".into();
             launch.play = true;
             launch.divisions = m.divisions;
@@ -829,39 +874,50 @@ fn survey(
     mut images: ResMut<Assets<Image>>,
     mut note: Query<&mut Text, With<SurveyNote>>,
 ) {
-    let size = if model.page == Page::Campaign {
+    let size = if matches!(model.page, Page::Campaign | Page::Island) {
         SIZES[model.size].1
     } else {
         12_288
     };
-    let want = (model.seed, size);
+    let want = (model.seed, size, model.settings);
     let survey = &mut *survey;
     if let Some((key, task)) = &mut survey.task
         && let Some(px) = check_ready(task)
     {
         let key = *key;
         survey.task = None;
+        let (px, story) = px;
         if let Some(mut img) = images.get_mut(&survey.image) {
             img.data = Some(px);
         }
+        survey.story = story;
         survey.shown = Some(key);
     }
     let busy = survey.task.is_some();
     if !busy && survey.shown != Some(want) {
-        let (seed, size_m) = want;
+        let (seed, size_m, settings) = want;
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let world = World::generate(WorldParams {
-                seed,
-                size_m,
-                spacing_m: 16,
-            });
-            papermap::draw(
+            let world = World::generate_with(
+                WorldParams {
+                    seed,
+                    size_m,
+                    spacing_m: 16,
+                },
+                settings,
+            );
+            let px = papermap::draw(
                 &world,
                 Style {
                     n: PREVIEW,
                     frame: true,
                 },
-            )
+            );
+            // history: the island's story under the survey.
+            let mut story = format!("{}\n{}\n", world.history.summary(), world.climate.describe());
+            for l in world.history.chronicle(5) {
+                story += &format!("\n{l}");
+            }
+            (px, story)
         });
         survey.task = Some((want, task));
     }
@@ -869,7 +925,7 @@ fn survey(
         let s = if model.page == Page::Title {
             String::new()
         } else if survey.shown == Some(want) {
-            format!("The island No. {}, {} km a side", want.0, want.1 / 1024)
+            format!("The island No. {}, {} km a side. {}", want.0, want.1 / 1024, survey.story)
         } else {
             "Surveying the island...".into()
         };
@@ -877,4 +933,52 @@ fn survey(
             t.0 = s;
         }
     }
+}
+
+/// history: the island's generation settings, Factorio-style: a preset, then
+/// each slider stepped through five stops; the survey on the right redraws.
+fn island(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
+    p.spawn(label(&f.title, "Shape the Island", 32.0, INK));
+    p.spawn(label(
+        &f.body,
+        "Its land, climate and past. Every island is generated with its history, peoples, towns and roads.",
+        14.0,
+        INK_SOFT,
+    ));
+    heading(p, &f.title, "Presets", 17.0);
+    let names: Vec<&str> = PRESETS.iter().map(|x| x.0).collect();
+    let chosen = m.settings.preset().unwrap_or(usize::MAX);
+    choices(p, &f.body, &names, chosen, 14.0, Act::Preset);
+    if let Some(i) = m.settings.preset() {
+        p.spawn((label(&f.body, PRESETS[i].1, 13.0, INK_SOFT), Node { margin: UiRect::top(px(3)), ..default() }));
+    }
+    heading(p, &f.title, "The land and its past", 17.0);
+    for (i, sl) in SLIDERS.iter().enumerate() {
+        let at = m.settings.stop(i);
+        p.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(6),
+            margin: UiRect::top(px(3)),
+            ..default()
+        })
+        .with_children(|r| {
+            r.spawn((label(&f.body, sl.label, 15.0, INK), Node { width: px(96), ..default() }));
+            button(r, &f.body, "‹", 14.0, Act::Slide(i, -1));
+            r.spawn((
+                label(&f.title, sl.stops[at].1, 15.0, INK),
+                Node { width: px(104), justify_content: JustifyContent::Center, ..default() },
+            ));
+            button(r, &f.body, "›", 14.0, Act::Slide(i, 1));
+            // Five pips: where the slider stands.
+            let pips: String = (0..5).map(|k| if k == at { '●' } else { '·' }).collect();
+            r.spawn(label(&f.body, pips, 13.0, INK_SOFT));
+        });
+        p.spawn((label(&f.body, sl.hint, 12.0, INK_FAINT), Node { margin: UiRect::left(px(102)), ..default() }));
+    }
+    p.spawn(Node { flex_grow: 1.0, min_height: px(10), ..default() });
+    p.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+        button(r, &f.title, "Back", 20.0, Act::Page(Page::Campaign));
+        button(r, &f.title, "Begin the Campaign", 22.0, Act::Begin);
+    });
 }

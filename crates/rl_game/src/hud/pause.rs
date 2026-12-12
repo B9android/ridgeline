@@ -47,11 +47,10 @@ enum Act {
     Save,
     Load(usize),
     Keys,
+    Settings,
     Leave(Leave),
     /// art: pick an art style (index into `art_style::STYLES`).
     Style(usize),
-    /// The size of the HUD papers.
-    Paper(usize),
 }
 
 /// The book's state while open.
@@ -78,7 +77,6 @@ fn sync(
     s: Res<SimRes>,
     mut book: ResMut<Book>,
     art: Option<Res<crate::art_style::ArtStyleChoice>>,
-    paper_size: Res<super::PaperSize>,
 ) {
     let opening = sync_root(&mut commands, &screen, Screen::Pause, &roots);
     if *screen != Screen::Pause {
@@ -183,9 +181,6 @@ fn sync(
                 p.spawn(label(&f.title, "Art style", 16.0, INK));
                 let chosen = art.map(|a| a.0 as usize).unwrap_or(0);
                 choices(p, &f.body, &crate::art_style::STYLE_LABELS, chosen, 14.0, Act::Style);
-                p.spawn(label(&f.title, "Size of the papers", 16.0, INK));
-                let names: Vec<&str> = super::PaperSize::CHOICES.iter().map(|c| c.0).collect();
-                super::widgets::choices(p, &f.body, &names, paper_size.0, 15.0, Act::Paper);
                 p.spawn(label(&f.title, "Load a saved game", 16.0, INK));
                 if book.saves.is_empty() {
                     p.spawn(label(&f.body, "No saves yet.", 14.0, INK_SOFT));
@@ -229,6 +224,7 @@ fn sync(
                     wide.clone(),
                     Act::Keys,
                 );
+                button_with(p, &f.body, "Settings: window and size of the papers", 16.0, PaperButton::default(), wide.clone(), Act::Settings);
                 p.spawn(Node {
                     flex_direction: FlexDirection::Row,
                     column_gap: px(6),
@@ -311,8 +307,8 @@ fn on_click(
     names: Res<Names>,
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
+    mut settings: ResMut<super::settings::SettingsOpen>,
     mut commands: Commands,
-    mut paper: ResMut<super::PaperSize>,
     mut handbook: ResMut<super::help::Book>,
 ) {
     let Ok(&act) = acts.get(click.entity) else {
@@ -328,16 +324,12 @@ fn on_click(
             commands.insert_resource(crate::art_style::ArtStyleChoice(i as u32));
             book.redraw = true;
         }
-        Act::Paper(i) => {
-            *paper = super::PaperSize(i);
-            paper.store();
-            book.redraw = true;
-        }
         Act::Keys => {
             *screen = Screen::Handbook;
             handbook.at_keys();
             let _ = &mut help;
         }
+        Act::Settings => settings.0 = true,
         Act::Save => {
             let Some(id) = id else { return };
             let _ = std::fs::create_dir_all(saves::dir());

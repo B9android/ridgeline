@@ -118,6 +118,7 @@ fn sync(
     s: Res<SimRes>,
     chart: Option<ResMut<Chart>>,
     windows: Query<&Window>,
+    ui: Res<UiScale>,
 ) {
     if !sync_root(&mut commands, &screen, Screen::Map, &roots) {
         return;
@@ -130,7 +131,9 @@ fn sync(
     let win = windows
         .single()
         .map(|w| Vec2::new(w.width(), w.height()))
-        .unwrap_or(Vec2::new(1600.0, 900.0));
+        .unwrap_or(Vec2::new(1600.0, 900.0))
+        // In interface units: the papers are scaled to the window.
+        / ui.0.max(0.1);
     let side = (win.y - 40.0).min(win.x - 420.0).max(360.0);
     let world = &s.sim.world;
     let pct = |x: f32, y: f32| {

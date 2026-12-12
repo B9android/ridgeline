@@ -501,23 +501,27 @@ fn chaikin(p: &[Vec2], iters: u32) -> Vec<Vec2> {
 
 fn spawn_roads(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &Handle<StandardMaterial>, world: &World, origin: &Origin) {
     let mut mb = MeshBuilder::default();
-    let dirt = rgb(150, 122, 86);
+    // history: the road hierarchy, from foot trails to the capital's highway,
+    // each with its width and surface; verges on the cart roads.
+    use rl_world::{Surface, WayKind};
     let verge = rgb(122, 112, 74);
-    let metalled = rgb(170, 156, 128);
-    let cobbles = rgb(132, 124, 112);
-    // Highways and roads (the march graph), farm and fort tracks, town streets.
-    let mut lines: Vec<(&Vec<rl_core::V2>, f32, [f32; 4], u32)> = Vec::new();
-    for (k, road) in world.roads.iter().enumerate() {
-        let highway = world.road_kind.get(k).copied().unwrap_or(2) >= 3;
-        lines.push((road, if highway { 3.4 } else { 2.6 }, if highway { metalled } else { dirt }, 3));
+    let mut lines: Vec<(&Vec<rl_core::V2>, f32, [f32; 4], u32, bool)> = Vec::new();
+    for w in &world.ways {
+        let colour = match w.kind.surface() {
+            Surface::Earth => rgb(128, 112, 80),
+            Surface::Dirt => rgb(150, 122, 86),
+            Surface::Gravel => rgb(166, 150, 120),
+            Surface::Cobbles => rgb(132, 124, 112),
+            Surface::Setts => rgb(176, 164, 140),
+        };
+        let smooth = match w.kind {
+            WayKind::Street => 0,
+            WayKind::Trail | WayKind::Path | WayKind::Track => 2,
+            _ => 3,
+        };
+        lines.push((&w.pts, w.kind.width_m() / 2.0, colour, smooth, w.kind >= WayKind::Lane && w.kind != WayKind::Street));
     }
-    for t in &world.tracks {
-        lines.push((t, 1.5, dirt, 2));
-    }
-    for s in &world.streets {
-        lines.push((s, 2.8, cobbles, 0));
-    }
-    for (road, half_w, colour, smooth) in lines {
+    for (road, half_w, colour, smooth, has_verge) in lines {
         let pts: Vec<Vec2> = road.iter().map(|p| Vec2::new(p.x.to_num(), p.y.to_num())).collect();
         let pts = chaikin(&pts, smooth);
         // Resample every ~6 m and drape on the ground (or lay on a bridge deck).
@@ -542,7 +546,8 @@ fn spawn_roads(commands: &mut Commands, meshes: &mut Assets<Mesh>, mat: &Handle<
         for w in dense.windows(2) {
             let dir = (w[1] - w[0]).normalize_or_zero();
             let side = Vec2::new(dir.y, -dir.x);
-            for (half, c, lift) in [(half_w + 1.6, verge, 0.12), (half_w, colour, 0.2)] {
+            let layers: &[(f32, [f32; 4], f32)] = if has_verge { &[(half_w + 1.6, verge, 0.12), (half_w, colour, 0.2)] } else { &[(half_w, colour, 0.16)] };
+            for &(half, c, lift) in layers {
                 let corner = |p: Vec2, s: f32| {
                     let q = p + side * s;
                     to3(origin, q.x, q.y, world.height_f32(q.x, q.y).max(0.3).max(deck(p) + 0.05) + lift)

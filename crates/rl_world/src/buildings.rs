@@ -10,7 +10,7 @@ use rl_core::{Rng, Stream, V2, stream_seed};
 type StreetLine = ((i64, i64), (i64, i64), bool);
 
 /// Builds up a set of footprints and refuses overlaps.
-struct Lots {
+pub(crate) struct Lots {
     n: usize,
     cells: Vec<Vec<u32>>,
     list: Vec<Building>,
@@ -33,7 +33,7 @@ impl Lots {
     fn free(&self, b: &Building) -> bool {
         self.cells_of(b).all(|c| self.cells[c].iter().all(|&o| !overlap(b, &self.list[o as usize])))
     }
-    fn add(&mut self, b: Building) -> bool {
+    pub(crate) fn add(&mut self, b: Building) -> bool {
         if !self.free(&b) {
             return false;
         }
@@ -66,17 +66,16 @@ fn overlap(a: &Building, b: &Building) -> bool {
     true
 }
 
-struct Spec {
-    kind: BuildingKind,
+pub(crate) struct Spec {
+    pub(crate) kind: BuildingKind,
     /// Length, width, eave, ridge in decimetres.
-    l: i64,
-    w: i64,
-    eave: i64,
-    ridge: i64,
+    pub(crate) l: i64,
+    pub(crate) w: i64,
+    pub(crate) eave: i64,
+    pub(crate) ridge: i64,
 }
-
 impl World {
-    fn make(&self, x: i64, y: i64, u: (i64, i64), s: &Spec, settlement: u16) -> Building {
+    pub(crate) fn make(&self, x: i64, y: i64, u: (i64, i64), s: &Spec, settlement: u16) -> Building {
         Building {
             x_dm: x as i32,
             y_dm: y as i32,
@@ -123,6 +122,7 @@ impl World {
             self.build_settlement(si, &mut rng, &mut lots);
         }
         self.build_forts(&mut lots);
+        self.build_heritage(&mut lots);
         self.build_farms(&mut rng, &mut lots);
         self.buildings = lots.list;
     }

@@ -17,6 +17,7 @@ enum Slot {
     Speed,
     Pace,
     PauseLabel,
+    HurryLabel,
     Men(Side),
     Fill(Side),
     Wind,
@@ -49,6 +50,10 @@ fn divider(p: &mut ChildSpawnerCommands) {
 }
 
 fn small_button(p: &mut ChildSpawnerCommands, fonts: &HudFonts, text: &str, key: KeyCode, tip: &str, slot: Option<Slot>) {
+    small_action(p, fonts, text, Action::Key(key), tip, slot);
+}
+
+fn small_action(p: &mut ChildSpawnerCommands, fonts: &HudFonts, text: &str, action: Action, tip: &str, slot: Option<Slot>) {
     let mut e = p.spawn((
         Node {
             padding: UiRect::axes(px(7), px(1)),
@@ -59,7 +64,7 @@ fn small_button(p: &mut ChildSpawnerCommands, fonts: &HudFonts, text: &str, key:
         },
         BackgroundColor(PAPER_HI),
         BorderColor::all(RULE.with_alpha(0.8)),
-        Action::Key(key),
+        action,
         Tip(tip.into()),
         super::card::Hoverable,
     ));
@@ -101,6 +106,14 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                         small_button(b, f, "slower", KeyCode::Minus, "Halve the pace of time (-)", None);
                         small_button(b, f, "pause", KeyCode::Space, "Stop or start the clock (Space)", Some(Slot::PauseLabel));
                         small_button(b, f, "faster", KeyCode::Equal, "Double the pace of time (+)", None);
+                        small_action(
+                            b,
+                            f,
+                            "until news",
+                            Action::Hurry,
+                            "Run the clock flat out until the next dispatch arrives, then stop to read it. Click again to stop hurrying.",
+                            Some(Slot::HurryLabel),
+                        );
                     });
                 });
                 divider(row);
@@ -162,6 +175,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
 
 fn update(
     s: Res<SimRes>,
+    hurry: Res<crate::command_ui::Hurry>,
     rig: Res<CamRig>,
     mut texts: Query<(&Slot, &mut Text, Option<&mut Tip>)>,
     mut nodes: Query<(&Slot, &mut Node), Without<Text>>,
@@ -199,6 +213,8 @@ fn update(
             Slot::Speed => {
                 if s.paused {
                     "Paused".into()
+                } else if hurry.back_to.is_some() {
+                    "Until news…".into()
                 } else {
                     format!("Time ×{}", s.speed)
                 }
@@ -211,6 +227,7 @@ fn update(
                 }
             }
             Slot::PauseLabel => (if s.paused { "resume" } else { "pause" }).into(),
+            Slot::HurryLabel => (if hurry.back_to.is_some() { "stop" } else { "until news" }).into(),
             Slot::Men(side) => {
                 let (alive, _, running) = men(side);
                 let mut out = format!("{} men", thousands(alive));
