@@ -167,15 +167,24 @@ pub enum Path {
     Shock,
     /// The grand battery: grind them down with guns, then hold.
     Guns,
+    /// M11: skirmish screens and rifles: bleed them from beyond musket range.
+    Light,
+    /// M11: cuirassiers, lancers and horse guns: ride them down.
+    Horse,
 }
 
 impl Path {
-    pub const ALL: [Path; 3] = [Path::Fire, Path::Shock, Path::Guns];
+    pub const ALL: [Path; 5] = [Path::Fire, Path::Shock, Path::Guns, Path::Light, Path::Horse];
+    /// The three M6 paths (nations still lean among these, so old seeds keep
+    /// their armies).
+    pub const CLASSIC: [Path; 3] = [Path::Fire, Path::Shock, Path::Guns];
     pub fn name(self) -> &'static str {
         match self {
             Path::Fire => "fire",
             Path::Shock => "shock",
             Path::Guns => "guns",
+            Path::Light => "light",
+            Path::Horse => "horse",
         }
     }
     pub fn parse(s: &str) -> Option<Path> {
@@ -187,6 +196,8 @@ impl Path {
             Path::Fire => &["drill_musketry", "wpn_better_locks", "wpn_cartridges", "drill_quickstep", "drill_camps", "drill_veterans", "drill_two_rank"],
             Path::Shock => &["drill_quickstep", "drill_bayonet", "drill_square", "log_bakeries", "drill_camps", "log_forage", "wpn_better_locks"],
             Path::Guns => &["art_grand_battery", "art_heavy_canister", "art_emplacements", "wpn_better_locks", "eng_sappers", "log_depots", "eng_redoubts"],
+            Path::Light => &["light_screen", "light_rifles", "light_open_order", "wpn_powder", "wpn_better_locks", "drill_musketry", "staff_chief", "log_forage"],
+            Path::Horse => &["cav_cuirassiers", "cav_rally", "cav_trot", "drill_square", "cav_lancers", "staff_chief", "art_horse", "log_forage"],
         }
     }
     /// Arms raised, as parts of (infantry, cavalry, artillery).
@@ -195,6 +206,8 @@ impl Path {
             Path::Fire => [4, 1, 1],
             Path::Shock => [3, 2, 1],
             Path::Guns => [3, 1, 2],
+            Path::Light => [4, 1, 1],
+            Path::Horse => [2, 3, 1],
         }
     }
     /// Officer temper: (aggression, caution).
@@ -203,6 +216,8 @@ impl Path {
             Path::Fire => (fx(3, 10), fx(5, 10)),
             Path::Shock => (fx(85, 100), fx(3, 10)),
             Path::Guns => (fx(3, 10), fx(6, 10)),
+            Path::Light => (fx(4, 10), fx(5, 10)),
+            Path::Horse => (fx(6, 10), fx(4, 10)),
         }
     }
     /// Does this path go at the enemy when it meets him, or stand? The
@@ -214,6 +229,10 @@ impl Path {
             Path::Shock => true,
             Path::Fire => !enemy_coming,
             Path::Guns => false,
+            // Skirmishers work best on an enemy who stands; horse waits for
+            // its chance while the foot holds.
+            Path::Light => !enemy_coming,
+            Path::Horse => !enemy_coming,
         }
     }
 }
@@ -285,6 +304,9 @@ pub struct Campaign {
     /// Each side's capital: the town whose fall loses the campaign. Known
     /// to both sides.
     pub homes: [Option<u32>; 2],
+    /// M14: governments, national will, war aims, standing, and the
+    /// demands and missions written to the player.
+    pub politics: Option<crate::politics::Politics>,
 }
 
 impl Campaign {
@@ -425,6 +447,7 @@ impl Sim {
             self.economy_step(hour);
             self.supply_step();
             self.logistics_hour();
+            self.politics_hour(hour);
         }
         // The classic marshal thinks on the campaign's beat (every hour in
         // battle); the grand marshal keeps his own (see `marshal.rs`).

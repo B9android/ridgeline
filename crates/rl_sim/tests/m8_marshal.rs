@@ -16,7 +16,17 @@ use rl_world::{World, WorldParams};
 use std::sync::Arc;
 
 fn world() -> Arc<World> {
-    Arc::new(World::generate(WorldParams::default()))
+    let p = WorldParams::default();
+    rl_sim::testkit::world(p.seed, p.size_m)
+}
+
+/// `vs_passive` after six hours, run once for every test in this file.
+fn vs_passive_6h() -> Sim {
+    rl_sim::testkit::snapshot("vs_passive_6h", || {
+        let mut sim = vs_passive();
+        run(&mut sim, 6);
+        sim
+    })
 }
 
 /// French run by the grand marshal, Allied by nobody.
@@ -64,14 +74,14 @@ fn the_marshal_does_not_see_what_his_men_cannot() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn the_marshal_expands_and_spends_from_the_first_day() {
-    let mut sim = vs_passive();
+    let sim = vs_passive();
     let c = sim.campaign.as_ref().unwrap();
     let start = c.towns_held(Side::French);
     let built = |s: &Sim| -> usize {
         s.campaign.as_ref().unwrap().towns.iter().map(|t| t.built.iter().filter(|&&b| b).count() + t.works.is_some_and(|w| w.1 == Side::French) as usize).sum()
     };
     let before = built(&sim);
-    run(&mut sim, 6);
+    let mut sim = vs_passive_6h();
     let m = &sim.campaign.as_ref().unwrap().marshals[0];
     assert!(m.roles.iter().any(|r| matches!(r.1, Role::Detached { .. } | Role::Raid { .. })), "detachments or raiders out");
     run(&mut sim, 18);
@@ -86,9 +96,8 @@ fn the_marshal_expands_and_spends_from_the_first_day() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn a_grand_campaign_is_deterministic() {
-    let mut a = vs_passive();
+    let a = vs_passive_6h();
     let mut b = vs_passive();
-    run(&mut a, 6);
     run(&mut b, 6);
     assert_eq!(a.hash(), b.hash());
 }

@@ -2,7 +2,8 @@
 //! the last game, begin a campaign or a single battle, load a save, quit.
 //!
 //! The campaign page is where an army is first raised: the island (seed and
-//! size), your school of war and the enemy marshal's, the size of each
+//! size), the temper of your generals and the enemy marshal's school of
+//! war (you choose your own doctrines in the field), the size of each
 //! corps and the weather, with the island surveyed on the right as you
 //! choose. Starting writes the same [`Launch`] the command line would and
 //! enters `Loading`, so the menu and the command line build identical games.
@@ -403,6 +404,25 @@ fn path_words(p: Path) -> (&'static str, &'static str) {
             "Guns",
             "The grand battery: grind them down with guns, then hold the ground.",
         ),
+        Path::Light => (
+            "Light",
+            "Skirmish screens and rifles: bleed them from beyond musket range.",
+        ),
+        Path::Horse => (
+            "Horse",
+            "Cuirassiers, lancers and horse guns: ride them down.",
+        ),
+    }
+}
+
+/// The player's side keeps a path only for the temper of its generals.
+fn temper_words(p: Path) -> (&'static str, &'static str) {
+    match p {
+        Path::Fire => ("Steady", "Steady generals hold their ground and let the enemy come on."),
+        Path::Shock => ("Bold", "Bold generals go at the enemy when they see an opening."),
+        Path::Guns => ("Cautious", "Cautious generals hold back and keep their men out of harm."),
+        Path::Light => ("Patient", "Patient generals are a little readier to advance than steady ones, and as careful."),
+        Path::Horse => ("Dashing", "Dashing generals are quick to attack and slow to count the cost."),
     }
 }
 
@@ -439,25 +459,21 @@ fn campaign(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         ..default()
     });
     choices(p, &f.body, &SIZES.map(|s| s.0), m.size, 15.0, Act::Size);
-    heading(p, &f.title, "Your school of war", 17.0);
-    choices(
-        p,
-        &f.body,
-        &Path::ALL.map(|x| path_words(x).0),
-        m.path,
-        15.0,
-        Act::Path,
-    );
-    let path = Path::ALL[m.path];
-    let advice: Vec<&str> = path
-        .doctrines()
-        .iter()
-        .filter_map(|d| rl_rules::doctrine(d))
-        .map(|d| d.name)
-        .take(4)
-        .collect();
+    // Doctrines are not a build chosen here: the player takes them one at a
+    // time from any tree of the School of War. What is chosen here is only
+    // the temper of the generals under you.
+    heading(p, &f.title, "Your generals", 17.0);
+    choices(p, &f.body, &Path::ALL.map(|x| temper_words(x).0), m.path, 15.0, Act::Path);
     p.spawn((
-        label(&f.body, format!("{} You adopt doctrines yourself as points come in; this school would begin with {}.", path_words(path).1, advice.join(", ")), 14.0, INK_SOFT),
+        label(
+            &f.body,
+            format!(
+                "{} Doctrines are yours to choose: take them from any tree in the School of War (Y) as points come in.",
+                temper_words(Path::ALL[m.path]).1
+            ),
+            14.0,
+            INK_SOFT,
+        ),
         Node { margin: UiRect::top(px(4)), ..default() },
     ));
     heading(p, &f.title, "The enemy marshal", 17.0);

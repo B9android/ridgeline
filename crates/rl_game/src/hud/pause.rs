@@ -6,7 +6,7 @@ use super::{
     screens::{HelpOpen, Names, Screen, sync_root},
     set_text,
     theme::*,
-    widgets::{PaperButton, button_with},
+    widgets::{PaperButton, button_with, choices},
 };
 use crate::{
     AppState, GameSet,
@@ -48,6 +48,8 @@ enum Act {
     Load(usize),
     Keys,
     Leave(Leave),
+    /// art: pick an art style (index into `art_style::STYLES`).
+    Style(usize),
 }
 
 /// The book's state while open.
@@ -73,6 +75,7 @@ fn sync(
     fonts: Res<HudFonts>,
     s: Res<SimRes>,
     mut book: ResMut<Book>,
+    art: Option<Res<crate::art_style::ArtStyleChoice>>,
 ) {
     let opening = sync_root(&mut commands, &screen, Screen::Pause, &roots);
     if *screen != Screen::Pause {
@@ -173,6 +176,10 @@ fn sync(
                         ..default()
                     },
                 ));
+                // art: optional shaders over the low-poly world.
+                p.spawn(label(&f.title, "Art style", 16.0, INK));
+                let chosen = art.map(|a| a.0 as usize).unwrap_or(0);
+                choices(p, &f.body, &crate::art_style::STYLE_LABELS, chosen, 14.0, Act::Style);
                 p.spawn(label(&f.title, "Load a saved game", 16.0, INK));
                 if book.saves.is_empty() {
                     p.spawn(label(&f.body, "No saves yet.", 14.0, INK_SOFT));
@@ -298,6 +305,7 @@ fn on_click(
     names: Res<Names>,
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
+    mut commands: Commands,
 ) {
     let Ok(&act) = acts.get(click.entity) else {
         return;
@@ -308,6 +316,10 @@ fn on_click(
     }
     match act {
         Act::Resume => *screen = Screen::None,
+        Act::Style(i) => {
+            commands.insert_resource(crate::art_style::ArtStyleChoice(i as u32));
+            book.redraw = true;
+        }
         Act::Keys => {
             *screen = Screen::None;
             help.0 = true;
