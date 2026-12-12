@@ -56,6 +56,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--oob file` | M7: fight the battle an order-of-battle file describes (`rl_cli oob new` writes one to edit) |
 | `--replay file` | M7: watch a save as a replay: the free camera, Space and + / - as usual, `[` / `]` jump five minutes back or forward (Shift: half an hour), Home and End; the bar checks the state hash when the replay reaches the end of the save |
 | `--screenshot out.png [--frames N]` | Render N frames, save a screenshot and exit (works headless under `xvfb-run` with Mesa's software Vulkan). `tools/shots.sh out_dir` renders the whole visual regression set |
+| `--version` | Print the version and git commit and exit. The same text is always shown in the bottom-left corner of the window and in its title bar, so quote it when reporting a bug |
 
 ### Controls
 
