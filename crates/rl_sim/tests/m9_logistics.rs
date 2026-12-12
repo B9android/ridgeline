@@ -1,7 +1,7 @@
 //! M9 logistics: baggage trains, bread in the packs, shoes, forced marches,
 //! stragglers who come back, the baggage temptation and gun teams.
 
-use rl_core::{V2, ZERO, fx, fxi};
+use rl_core::{Fx, V2, ZERO, fx, fxi};
 use rl_sim::campaign::{HOUR, Path};
 use rl_sim::{Arm, Command, Formation, Side, Sim, scenario};
 use rl_world::{World, WorldParams};
@@ -31,22 +31,31 @@ fn hours(sim: &mut Sim, h: u64) {
     }
 }
 
-/// A French battalion, alone, on land with poor forage far from the enemy.
+/// A French battalion, alone, on open land with poor forage, as far from
+/// the enemy and every train as the island allows. history: the island's
+/// towns and roads moved, so take the loneliest spot rather than the first.
 fn lonely(sim: &mut Sim) -> u32 {
-    let enemy: Vec<V2> = sim.bns.iter().filter(|b| b.side == Side::Allied).map(|b| b.pos).collect();
-    let trains: Vec<V2> = sim.logistics.trains.iter().map(|t| t.pos).collect();
+    let others: Vec<V2> = sim
+        .bns
+        .iter()
+        .filter(|b| b.side == Side::Allied)
+        .map(|b| b.pos)
+        .chain(sim.logistics.trains.iter().map(|t| t.pos))
+        .collect();
     let n = sim.world.size_m();
-    for y in (1..12).map(|k| n * k / 12) {
-        for x in (1..12).map(|k| n * k / 12) {
+    let mut best: Option<(Fx, V2)> = None;
+    for y in (1..24).map(|k| n * k / 24) {
+        for x in (1..24).map(|k| n * k / 24) {
             let p = V2::from_int(x, y);
-            let far = enemy.iter().all(|e| e.dist(p) > fxi(5_000)) && trains.iter().all(|t| t.dist(p) > fxi(4_000));
-            let land = sim.world.height_at(p) > fxi(2) && sim.world.forage_percent(p) < 60;
-            if far && land {
-                return sim.add_unit(Side::French, Arm::Infantry, "Lonely", p, V2::new(ZERO, fxi(1)), Formation::Line, 6, 100);
+            let land = sim.world.height_at(p) > fxi(2) && sim.world.forage_percent(p) < 60 && sim.world.going_percent(p) >= 80;
+            let gap = others.iter().map(|e| e.dist(p)).min().unwrap_or(fxi(n));
+            if land && gap > fxi(5_000) && best.is_none_or(|b| gap > b.0) {
+                best = Some((gap, p));
             }
         }
     }
-    panic!("no lonely spot");
+    let p = best.expect("no lonely spot").1;
+    sim.add_unit(Side::French, Arm::Infantry, "Lonely", p, V2::new(ZERO, fxi(1)), Formation::Line, 6, 100)
 }
 
 /// Four days' bread: the packs feed a battalion out of supply for a day by
@@ -105,7 +114,13 @@ fn a_forced_march_is_faster_and_its_stragglers_come_back() {
         let mut sim = bare();
         let a = lonely(&mut sim);
         let from = sim.bns[a as usize].pos;
-        let to = from + V2::new(fxi(0), fxi(30_000)); // nowhere: keep marching
+        // history: march the way the island gives the longest open going,
+        // toward nowhere, so neither run reaches the coast.
+        let way = (0..8i64)
+            .map(|k| V2::new(fx([0, 7, 10, 7, 0, -7, -10, -7][k as usize], 10), fx([10, 7, 0, -7, -10, -7, 0, 7][k as usize], 10)))
+            .max_by_key(|d| (1..=30i64).map(|i| sim.world.going_percent(from + d.scale(fxi(i * 400)))).sum::<i64>())
+            .unwrap();
+        let to = from + way.scale(fxi(30_000)); // nowhere: keep marching
         let _ = sim.apply(Command::IssueBread { bn: a });
         sim.logistics.bread[a as usize] = fxi(4);
         let _ = sim.apply(Command::ForcedMarch { bn: a, on: forced });
@@ -219,3 +234,5 @@ fn logistics_replay_exactly() {
     let again = Sim::replay(start, &sim.log, sim.tick);
     assert_eq!(again.hash(), sim.hash());
 }
+
+

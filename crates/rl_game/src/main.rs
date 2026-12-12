@@ -82,6 +82,8 @@ pub enum GameSet {
 #[derive(Resource, Clone, Debug)]
 pub struct Launch {
     pub world: WorldParams,
+    /// history: `--world <preset or key=value,...>`: how the island is generated.
+    pub settings: rl_world::GenSettings,
     pub start_hour: Option<f32>,
     pub advance_s: u64,
     pub cam_dist: f32,
@@ -144,6 +146,9 @@ impl Launch {
                 size_m: get("--size").and_then(|s| s.parse().ok()).unwrap_or(12_288),
                 spacing_m: 16,
             },
+            settings: get("--world")
+                .map(|w| rl_world::GenSettings::preset_or_parse(&w).expect("--world: a preset (Temperate, Highlands, Fenland, ...) or key=value pairs"))
+                .unwrap_or_default(),
             start_hour: get("--time").and_then(|s| s.parse().ok()),
             advance_s: get("--advance").and_then(|s| s.parse().ok()).unwrap_or(0),
             // polish: a campaign opens over the army, not beside one gun.

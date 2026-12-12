@@ -32,6 +32,13 @@ pub struct Save {
 pub struct ParseError(pub String);
 
 impl Save {
+    /// The island this save was played on: its seed and size, shaped by the
+    /// `world=<settings>` argument when the player shaped it.
+    pub fn world(&self) -> rl_world::World {
+        let params = rl_world::WorldParams { seed: self.world_seed, size_m: self.world_size_m, spacing_m: 16 };
+        rl_world::World::generate_with(params, rl_world::GenSettings::from_args(&self.args))
+    }
+
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         let _ = writeln!(s, "{MAGIC}");

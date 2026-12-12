@@ -13,6 +13,17 @@ fn params(args: &[String]) -> WorldParams {
     WorldParams { seed: arg(args, "--seed", 1809) as u64, size_m: arg(args, "--size", 12_288), spacing_m: 16 }
 }
 
+/// `--world <preset or key=value,...>`: the island's generation settings.
+fn settings(args: &[String]) -> rl_world::GenSettings {
+    match args.windows(2).find(|w| w[0] == "--world") {
+        Some(w) => rl_world::GenSettings::preset_or_parse(&w[1]).unwrap_or_else(|| {
+            let presets: Vec<&str> = rl_world::PRESETS.iter().map(|p| p.0).collect();
+            panic!("--world: a preset ({}) or key=value pairs (land, relief, rain, temp, forest, towns, years, peoples, strife, roads)", presets.join(", "))
+        }),
+        None => rl_world::GenSettings::default(),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -52,7 +63,7 @@ fn main() {
 
 fn world(args: &[String]) {
     let t = Instant::now();
-    let w = World::generate(params(args));
+    let w = World::generate_with(params(args), settings(args));
     let land = w.height_cm.iter().filter(|&&h| h > 0).count();
     println!(
         "{} x {} samples, {:.0}% land ({} km²), highest {:.0} m, {} settlements, {} roads, {} tracks ({} ms)",
@@ -84,12 +95,66 @@ fn world(args: &[String]) {
     let land_cells = w.ground.iter().filter(|g| **g != Ground::Sea).count().max(1);
     let line: Vec<String> = cover.iter().filter(|c| c.1 != Ground::Sea && c.0 > 0).map(|(c, g)| format!("{} {:.1}%", g.name(), 100.0 * *c as f64 / land_cells as f64)).collect();
     println!("  land cover: {}", line.join(", "));
+    let mut biomes: Vec<(usize, rl_world::Biome)> = rl_world::Biome::ALL.iter().map(|&b| (w.biome.iter().zip(&w.height_cm).filter(|&(&x, &h)| x == b as u8 && h > 0).count(), b)).collect();
+    biomes.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let land_n = land.max(1);
+    let line: Vec<String> = biomes.iter().filter(|c| c.0 > 0).map(|(c, b)| format!("{} {:.0}%", b.name(), 100.0 * *c as f64 / land_n as f64)).collect();
+    println!("  climate: {} (mean {:.1} °C, {} mm); biomes: {}", w.climate.describe(), w.climate.mean_temp_c10 as f32 / 10.0, w.climate.mean_rain_mm, line.join(", "));
+    let mut rocks: Vec<(usize, rl_world::Rock)> = rl_world::Rock::ALL.iter().map(|&r| (w.rock.iter().zip(&w.height_cm).filter(|&(&x, &h)| x == r as u8 && h > 0).count(), r)).collect();
+    rocks.sort_by_key(|c| std::cmp::Reverse(c.0));
+    let line: Vec<String> = rocks.iter().filter(|c| c.0 > 0).map(|(c, r)| format!("{} {:.0}%", r.name(), 100.0 * *c as f64 / land_n as f64)).collect();
+    let deps: Vec<String> = w.deposits.iter().map(|d| d.kind.name().to_string()).collect();
+    println!("  rock: {}; deposits: {}", line.join(", "), deps.join(", "));
+    let h = &w.history;
+    println!("  {}", h.summary());
+    for p in &h.peoples {
+        let fate = match p.absorbed_by {
+            Some(b) => format!("absorbed by the {}", h.peoples[b as usize].folk),
+            None => "endure".to_string(),
+        };
+        println!("    the {:<16} came {:>5}, keep {}, {}", p.folk, p.arrived, p.faith, fate);
+    }
+    println!(
+        "  {} harbours, {} sea lanes; {} events, {} figures, {} sites ({} ruined)",
+        w.harbours.len(),
+        w.sea_lanes.len(),
+        h.events.len(),
+        h.figures.len(),
+        h.sites.len(),
+        h.sites.iter().filter(|s| s.state == rl_world::history::SiteState::Ruined).count()
+    );
     for (i, s) in w.settlements.iter().enumerate() {
         let (x, y) = s.pos.to_f32();
         let kind = if s.city { "city" } else { ["town", "village", "hamlet"][s.rank as usize] };
         let houses = w.buildings.iter().filter(|b| b.settlement == i as u16).count();
-        let tags = [(s.port, " port"), (s.river, " river"), (s.fortified, " fortified")].iter().filter(|t| t.0).map(|t| t.1).collect::<String>();
-        println!("  {:<14} {:>5} m E {:>5} m N  {:<7} {:>4} buildings{}", s.name, x as i32, y as i32, kind, houses, tags);
+        let tags = [(s.port, " port"), (s.river, " river"), (s.fortified, " fortified"), (s.walled, " walled"), (s.mine.is_some(), " mine")].iter().filter(|t| t.0).map(|t| t.1).collect::<String>();
+        let folk = &h.peoples[s.people as usize].folk;
+        println!("  {:<16} {:>5} m E {:>5} m N  {:<7} {:>4} buildings, {:>5} souls, since {:>5}, {folk}{}", s.name, x as i32, y as i32, kind, houses, s.pop, s.founded, tags);
+    }
+    for kind in [rl_world::RegionKind::Political, rl_world::RegionKind::Physical, rl_world::RegionKind::Climate] {
+        let rs: Vec<String> = w.regions.iter().filter(|r| r.kind == kind).map(|r| format!("{} ({} km²)", r.name, r.km2)).collect();
+        println!("  {:?} regions: {}", kind, rs.join("; "));
+    }
+    let fs: Vec<String> = w.features.iter().map(|f| format!("{} [{}]", f.name, f.kind.name())).collect();
+    println!("  features: {}", fs.join("; "));
+    let ways: Vec<String> = rl_world::WayKind::ALL
+        .iter()
+        .map(|&k| {
+            let km: f32 = w.ways_of(k).map(|x| x.length_m()).sum::<f32>() / 1000.0;
+            format!("{} {:.0} km", k.name(), km)
+        })
+        .collect();
+    let named: Vec<String> = w.ways.iter().filter_map(|x| x.name.clone()).collect();
+    println!("  ways: {}; named: {}", ways.join(", "), named.join(", "));
+    if let Some(s) = w.settlements.get(1) {
+        println!("  {} lies {}", s.name, w.describe_place(s.pos.x.to_num::<i64>() + 900, s.pos.y.to_num()));
+    }
+    let lines = arg(args, "--chronicle", 0) as usize;
+    if lines > 0 {
+        println!("  The chronicle of {}:", h.island);
+        for l in h.chronicle(lines) {
+            println!("    {l}");
+        }
     }
     let out = args.windows(2).find(|a| a[0] == "--out").map(|a| a[1].clone()).unwrap_or("map.ppm".into());
     // Metres per pixel (default: one pixel per sample).
@@ -144,6 +209,9 @@ fn world(args: &[String]) {
         let (x, y) = (b.x_dm as i64 / 10, b.y_dm as i64 / 10);
         let c = match b.kind {
             rl_world::BuildingKind::Church | rl_world::BuildingKind::Cathedral => [240, 240, 240],
+            rl_world::BuildingKind::Ruin => [120, 116, 110],
+            rl_world::BuildingKind::Keep | rl_world::BuildingKind::Lighthouse => [20, 20, 20],
+            rl_world::BuildingKind::MineHead => [60, 40, 90],
             _ => [150, 48, 40],
         };
         let r = ((b.half_l_dm.max(b.half_w_dm) as i64 / 10) / px).max(0);
@@ -158,6 +226,22 @@ fn world(args: &[String]) {
     }
     for h in &w.herds {
         put(h.x as i64, h.y as i64, [250, 250, 235]);
+    }
+    // Sea lanes, dotted.
+    for lane in &w.sea_lanes {
+        for seg in lane.windows(2) {
+            let (a, b) = (seg[0].to_f32(), seg[1].to_f32());
+            let n = ((b.0 - a.0).hypot(b.1 - a.1) / px as f32) as i64;
+            for k in (0..n.max(1)).step_by(3) {
+                let t = k as f32 / n.max(1) as f32;
+                put((a.0 + (b.0 - a.0) * t) as i64, (a.1 + (b.1 - a.1) * t) as i64, [210, 225, 240]);
+            }
+        }
+    }
+    for hb in &w.harbours {
+        for k in 0..6 {
+            put(hb.x as i64 + k * px, hb.y as i64, [255, 240, 120]);
+        }
     }
     let mut img = format!("P6 {side} {side} 255\n").into_bytes();
     img.extend_from_slice(&rgb);
@@ -429,7 +513,7 @@ fn campaign(args: &[String]) {
     let (mut sim, args_used) = if let Some(path) = args.windows(2).find(|w| w[0] == "--load").map(|w| w[1].clone()) {
         let text = std::fs::read_to_string(&path).expect("read save");
         let save = Save::from_text(&text).expect("parse save");
-        let world = Arc::new(World::generate(WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 }));
+        let world = Arc::new(save.world());
         let t = Instant::now();
         let sim = scenario::load(world, &save).expect("load save");
         let ok = sim.hash() == save.hash;
@@ -438,7 +522,8 @@ fn campaign(args: &[String]) {
     } else {
         let fr = Path::parse(&word("--french", "shock")).expect("path: fire, shock or guns");
         let al = Path::parse(&word("--allied", "fire")).expect("path: fire, shock or guns");
-        let world = Arc::new(World::generate(world_params));
+        let island = settings(args);
+        let world = Arc::new(World::generate_with(world_params, island));
         let corps = arg(args, "--corps", 1) as u32;
         let sim =
             scenario::campaign_corps(world, [fr, al], arg(args, "--divisions", 2) as u32, corps);
@@ -449,6 +534,10 @@ fn campaign(args: &[String]) {
         ];
         if corps > 1 {
             used.push(format!("corps={corps}"));
+        }
+        // history: the island's settings ride in the save.
+        if !island.to_text().is_empty() {
+            used.push(format!("world={}", island.to_text()));
         }
         (sim, used)
     };
@@ -619,7 +708,7 @@ fn replay(args: &[String]) {
     let path = args.get(2).expect("replay FILE");
     let text = std::fs::read_to_string(path).expect("read save");
     let save = Save::from_text(&text).expect("parse save");
-    let world = Arc::new(World::generate(WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 }));
+    let world = Arc::new(save.world());
     let every = arg(args, "--every", 10) as u64;
     let t = Instant::now();
     let mut r = Replay::new(world, &save, every * 60).expect("the save's scenario");

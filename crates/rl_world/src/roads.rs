@@ -34,23 +34,81 @@ impl World {
             in_tree[best.2] = true;
             edges.push((best.1, best.2));
         }
+        // history: the roads trade laid over the centuries, between places
+        // that still stand; turnpikes between towns where the roads are good.
+        let site_of: Vec<u32> = self.settlements.iter().map(|s| s.site).collect();
+        let roads = self.settings.roads as i64;
+        let mut traffic: Vec<((usize, usize), i64)> = Vec::new();
+        for r in &self.history.routes {
+            let (Some(a), Some(b)) = (site_of.iter().position(|&s| s == r.a), site_of.iter().position(|&s| s == r.b)) else { continue };
+            let (a, b) = (a.min(b), a.max(b));
+            traffic.push(((a, b), r.traffic));
+            if !edges.contains(&(a, b)) && !edges.contains(&(b, a)) {
+                edges.push((a, b));
+            }
+        }
+        let turnpike: i64 = 6_500 * roads / 100;
         for a in 0..m {
             for b in a + 1..m {
-                let reach: i64 = if rank[a] == 0 && rank[b] == 0 { 6_500 } else { 2_600 };
-                if d2(a, b) < reach * reach && !edges.contains(&(a, b)) && !edges.contains(&(b, a)) {
+                if rank[a] == 0 && rank[b] == 0 && roads >= 100 && d2(a, b) < turnpike * turnpike && !edges.contains(&(a, b)) && !edges.contains(&(b, a)) {
                     edges.push((a, b));
                 }
             }
         }
+        // The busiest routes are highways too, if the island builds them.
+        let mut busy: Vec<i64> = traffic.iter().map(|t| t.1).collect();
+        busy.sort_unstable();
+        let busy_cut = busy.get(busy.len().saturating_sub(1 + busy.len() * (roads.clamp(40, 200) as usize) / 1_000)).copied().unwrap_or(i64::MAX);
+        let highway = |a: usize, b: usize| -> bool {
+            if roads < 60 {
+                return false;
+            }
+            let t = traffic.iter().find(|t| t.0 == (a.min(b), a.max(b))).map_or(0, |t| t.1);
+            (rank[a] == 0 && rank[b] == 0) || (roads >= 100 && t >= busy_cut && rank[a].min(rank[b]) == 0)
+        };
         // Highways first, so lesser roads join them rather than run beside them.
-        edges.sort_by_key(|&(a, b)| (rank[a].max(rank[b]), d2(a, b), a, b));
+        edges.sort_by_key(|&(a, b)| (!highway(a, b), rank[a].max(rank[b]), d2(a, b), a, b));
         let c = (64 / self.params.spacing_m).max(1) as usize; // coarse step in samples
         for (a, b) in edges {
-            let class = if rank[a] == 0 && rank[b] == 0 { 3 } else { 2 };
+            let class = if highway(a, b) { 3 } else { 2 };
             if let Some(path) = self.astar(pos[a], pos[b], c) {
                 self.paint_path(&path, class);
                 self.roads.push(path.iter().map(|&(x, y)| V2::from_int(x, y)).collect());
                 self.road_kind.push(class);
+                self.road_ends.push((a as u16, b as u16));
+            }
+        }
+        self.old_ways(c);
+        self.old_way_count = self.tracks.len();
+    }
+
+    /// Tracks to the castles, abbeys and ruins history left, and the old
+    /// roads to places that died: field paths, not the march graph.
+    fn old_ways(&mut self, c: usize) {
+        use crate::history::{SiteKind, SiteState};
+        let towns: Vec<(i64, i64)> = self.settlements.iter().map(|s| (s.pos.x.to_num(), s.pos.y.to_num())).collect();
+        if towns.is_empty() {
+            return;
+        }
+        let mut links: Vec<((i64, i64), (i64, i64))> = Vec::new();
+        for s in &self.history.sites {
+            if s.settlement.is_some() {
+                continue;
+            }
+            // Ruined hamlets that never were more than a few houses leave no road.
+            if s.kind == SiteKind::Settlement && s.state == SiteState::Ruined && s.peak_pop < 150 {
+                continue;
+            }
+            let p = (s.x as i64, s.y as i64);
+            let near = towns.iter().copied().min_by_key(|&t| (t.0 - p.0).pow(2) + (t.1 - p.1).pow(2)).unwrap();
+            if (near.0 - p.0).pow(2) + (near.1 - p.1).pow(2) < 5_000i64.pow(2) {
+                links.push((near, p));
+            }
+        }
+        for (a, b) in links {
+            if let Some(path) = self.astar(a, b, c) {
+                self.paint_path(&path, 1);
+                self.tracks.push(path.iter().map(|&(x, y)| V2::from_int(x, y)).collect());
             }
         }
     }
