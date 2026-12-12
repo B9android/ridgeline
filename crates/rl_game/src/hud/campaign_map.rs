@@ -19,7 +19,7 @@ use crate::{
     AppState, GameSet,
     command_ui::{Menu, Selection},
     input::PLAYER,
-    sim_bridge::{Order, SimRes},
+    sim_bridge::SimRes,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -29,8 +29,8 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     ui::UiGlobalTransform,
 };
-use rl_sim::politics::{Reply, TaskState};
-use rl_sim::{Arm, Command, Side};
+use rl_sim::politics::TaskState;
+use rl_sim::{Arm, Side};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Battle), start)
@@ -68,8 +68,8 @@ struct DayLine;
 enum Act {
     Close,
     Town(u32),
-    /// M14: answer a letter: (task, accept).
-    Answer(u32, bool),
+    /// M14: read a letter, with its sender.
+    Read(u32),
 }
 
 fn start(mut commands: Commands, s: Res<SimRes>, mut images: ResMut<Assets<Image>>) {
@@ -392,22 +392,10 @@ fn sync(
                         };
                         p.spawn(label(&f.body, &from, 12.0, INK_SOFT));
                         p.spawn(label(&f.body, &t.text, 13.0, INK));
-                        match t.reply {
-                            Some(Reply::Accept) | Some(Reply::Instead { .. }) => {
-                                p.spawn(label(&f.body, "Answered: it shall be done.", 12.0, INK_SOFT));
-                            }
-                            _ => {
-                                p.spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    column_gap: px(8),
-                                    ..default()
-                                })
-                                .with_children(|r| {
-                                    button_with(r, &f.body, "Accept", 13.0, PaperButton::default(), Node::default(), Act::Answer(t.id, true));
-                                    button_with(r, &f.body, "Decline", 13.0, PaperButton::default(), Node::default(), Act::Answer(t.id, false));
-                                });
-                            }
+                        if t.reply.is_some() {
+                            p.spawn(label(&f.body, "Answered: it shall be done.", 12.0, INK_SOFT));
                         }
+                        button_with(p, &f.body, "Read the letter", 13.0, PaperButton::default(), Node::default(), Act::Read(t.id));
                     }
                     let done = pol.tasks.iter().filter(|t| t.side == PLAYER && t.state == TaskState::Met).count();
                     if done > 0 {
@@ -688,17 +676,15 @@ fn on_click(
     mut screen: ResMut<Screen>,
     mut menu: ResMut<Menu>,
     mut hp: ResMut<HudPointer>,
-    mut orders: MessageWriter<Order>,
+    mut letters: ResMut<crate::townsfolk::LetterView>,
 ) {
     let e = click.entity;
     if let Ok(&act) = acts.get(e) {
         click.propagate(false);
         match act {
             Act::Close => *screen = Screen::None,
-            Act::Answer(task, accept) => {
-                let reply = if accept { Reply::Accept } else { Reply::Decline };
-                orders.write(Order::Sim(Command::Answer { side: PLAYER, task, reply }));
-                // Close the sheet; it is written afresh when opened again.
+            Act::Read(task) => {
+                letters.open(task);
                 *screen = Screen::None;
             }
             Act::Town(t) => {

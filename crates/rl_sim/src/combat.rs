@@ -198,6 +198,9 @@ impl Sim {
 
     pub(crate) fn fire_step(&mut self) {
         let n = self.bns.len();
+        // Old impacts fade (the renderer has long drawn them).
+        let old = self.tick.saturating_sub(crate::IMPACT_TTL);
+        self.impacts.retain(|m| m.tick >= old);
         for i in 0..n {
             let b = &self.bns[i];
             let ready = b.alive > 0
@@ -239,7 +242,10 @@ impl Sim {
         // tick; hits land afterwards, so no side gains by being first in the list.
         let mut downed: Vec<u32> = Vec::new();
         for i in 0..n {
-            let Some(t) = self.bns[i].target else { continue };
+            let Some(t) = self.bns[i].target else {
+                self.reload_idle(i);
+                continue;
+            };
             let t = t as usize;
             if self.bns[i].kind == Arm::Artillery {
                 let before = downed.len();
@@ -251,6 +257,11 @@ impl Sim {
                 }
                 continue;
             }
+            // Fire control: who the officers let fire this tick. Beyond musket
+            // range the skirmishers fire at will whatever the battalion's mode.
+            let long = self.bns[i].pos.dist(self.bns[t].pos) > self.rules(self.bns[i].side).musket_range;
+            let mode = if long { crate::FireMode::AtWill } else { self.bns[i].fire.mode };
+            let order = if long { Some(None) } else { self.fire_control(i) };
             let b = &self.bns[i];
             let rules = &self.armies[b.side.idx()].rules;
             // M11: improved powder makes less smoke.
@@ -261,12 +272,12 @@ impl Sim {
             let misfire = (fx(rules.misfire_pct, 100) + self.weather.misfire_add()).min(ONE);
             // Smoke between firer and target (his own included) spoils the aim.
             let fear = b.morale.dispersion() * (ONE + self.smoke.obscuration(b.pos, self.bns[t].pos));
+            let fear = fear * fx(mode.aim_pct(), 100);
             let sv = fx(rules.musket_sigma_v_mrad, 1000) * fear;
             let sh = fx(rules.musket_sigma_h_mrad, 1000) * fear;
             let (first, men, formation, facing, slots) = (b.first as usize, b.men as usize, b.formation, b.facing, b.slots);
             // M11: beyond musket range only the skirmishers fire, aimed and
             // from out in front of the line; rifles reach further, load slower.
-            let long = b.pos.dist(self.bns[t].pos) > rules.musket_range;
             let screen_n = if long { self.screen_men(i) } else { 0 };
             let rifles = long && rules.has(rl_rules::Unlock::Riflemen);
             let (sv, sh, reload_ticks) = if long {
@@ -301,6 +312,12 @@ impl Sim {
                     self.soldiers.reload[k] -= 1;
                     continue;
                 }
+                // Loaded: he fires when his officers let him.
+                match order {
+                    None => continue,
+                    Some(Some(r)) if self.rank_of(k) != r => continue,
+                    _ => {}
+                }
                 let me = self.soldiers.pos[k];
                 // Aim at a man of the target; squares fire only off their own face.
                 let aim_k = tfirst + self.fire_rng.below(tmen as u64) as usize;
@@ -325,31 +342,42 @@ impl Sim {
                 self.shots[self.bns[i].side.idx()] += 1;
                 let dir = (to.norm() + to.norm().perp().scale(gauss(&mut self.fire_rng) * sh)).norm();
                 let rise = gauss(&mut self.fire_rng) * sv;
-                let Some(j) = self.ray_hit(me, dir, rise, tfirst..tfirst + tmen, half_w, half_h) else { continue };
+                let Some(j) = self.ray_hit(me, dir, rise, tfirst..tfirst + tmen, half_w, half_h) else {
+                    // A sample of the misses kicks up the ground about the target.
+                    if (k as u64 + self.tick).is_multiple_of(5) {
+                        let off = fxi(((k as i64 * 7919 + self.tick as i64) % 18) - 5);
+                        let at = me + dir.scale(to.len() + off);
+                        self.impact(crate::ImpactKind::Ball, me, at);
+                    }
+                    continue;
+                };
                 // Earthworks in front of the man stop the ball with their cover.
                 let pj = self.soldiers.pos[j];
                 let covered = cover.iter().any(|&(wp, wf, c)| {
                     pj.dist(wp) < fxi(25) && dir.dot(wf) < ZERO && self.fire_rng.chance(c)
                 });
                 if covered {
+                    self.impact(crate::ImpactKind::Ball, me, pj);
                     continue;
                 }
                 // terrain: walls, timbers and tree trunks stop balls too.
                 let stop = fx(self.world.cover_percent(pj) * 6, 1000);
                 if stop > ZERO && self.fire_rng.chance(stop) {
+                    self.impact(crate::ImpactKind::Ball, me, pj);
                     continue;
                 }
                 if long && self.bns[t].side != self.bns[i].side {
                     self.tally.screen_hits[self.bns[i].side.idx()] += 1;
                 }
                 downed.push(j as u32 | if self.bns[t].side == self.bns[i].side { FRIENDLY } else { 0 });
+                self.impact(crate::ImpactKind::Hit, me, pj);
             }
             let b = &mut self.bns[i];
             if fired > 0 {
                 b.volley_tick = self.tick;
             }
             let tb = &mut self.bns[t];
-            tb.shots_in += shots_at;
+            tb.shots_in += shots_at * mode.shock_pct() / 100;
         }
         // A man can be struck by two balls in one tick; he falls once.
         downed.sort_unstable_by_key(|d| d & MAN_MASK);
@@ -614,6 +642,13 @@ impl Sim {
                 w.charge = None;
                 w.dest = None;
             }
+        }
+    }
+
+    /// Note where a shot struck, for the renderer (see [`Sim::impacts`]).
+    pub(crate) fn impact(&mut self, kind: crate::ImpactKind, from: V2, at: V2) {
+        if self.impacts.len() < crate::IMPACT_CAP {
+            self.impacts.push(crate::Impact { tick: self.tick, kind, from, at });
         }
     }
 
