@@ -70,6 +70,12 @@ impl Train {
     pub const FULL_BREAD: u32 = 40_000;
     pub const FULL_CARTRIDGES: u32 = 200_000;
     pub const FULL_SHOES: u32 = 3_000;
+    /// M11: a full load for a side whose wagons carry `train_pct` of the
+    /// standard: (bread, cartridges).
+    pub fn full_load(train_pct: i64) -> (u32, u32) {
+        let k = train_pct.max(0) as u64;
+        ((Train::FULL_BREAD as u64 * k / 100) as u32, (Train::FULL_CARTRIDGES as u64 * k / 100) as u32)
+    }
     /// Wagon pace on the road, m/s (with followers, slower).
     pub fn pace(&self) -> Fx {
         if self.followers { fx(55, 100) } else { fx(75, 100) }
@@ -136,13 +142,14 @@ impl Sim {
         self.logistics.enabled = true;
         for &o in officers {
             let off = &self.officers[o as usize];
+            let (bread, cartridges) = Train::full_load(self.armies[off.side.idx()].rules.train_pct);
             self.logistics.trains.push(Train {
                 side: off.side,
                 officer: o,
                 pos: off.pos,
                 route: None,
-                bread: Train::FULL_BREAD,
-                cartridges: Train::FULL_CARTRIDGES,
+                bread,
+                cartridges,
                 shoes: Train::FULL_SHOES,
                 followers: true,
                 taken: false,
@@ -264,10 +271,10 @@ impl Sim {
             .map(|c| c.towns.iter().filter(|t| t.raided == 0 && t.has(crate::campaign::Building::Depot)).filter_map(|t| t.owner.map(|s| (s, t.pos))).collect())
             .unwrap_or_default();
         // Trains at one of their own depots fill up.
+        let loads = [self.armies[0].rules.train_pct, self.armies[1].rules.train_pct].map(Train::full_load);
         for t in &mut self.logistics.trains {
             if !t.taken && feeds.iter().any(|&(s, p)| s == t.side && near(p, t.pos, 1_000)) {
-                t.bread = Train::FULL_BREAD;
-                t.cartridges = Train::FULL_CARTRIDGES;
+                (t.bread, t.cartridges) = loads[t.side.idx()];
                 t.shoes = Train::FULL_SHOES;
             }
         }
