@@ -47,7 +47,7 @@ fn setup(mut commands: Commands, s: Res<SimRes>, mut meshes: ResMut<Assets<Mesh>
     for (i, _) in c.towns.iter().enumerate() {
         commands.spawn((Pole(i), Mesh3d(cube.clone()), MeshMaterial3d(wood.clone()), Transform::default()));
         commands.spawn((Banner(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default()));
-        commands.spawn((Plate(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default()));
+        commands.spawn((Plate(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default(), Visibility::default()));
         for b in Building::ALL {
             commands.spawn((BuildingMark(i, b), Mesh3d(cube.clone()), MeshMaterial3d(marks[b as usize].clone()), Transform::default(), Visibility::Hidden));
         }
@@ -63,7 +63,7 @@ fn sync_towns(
     mut banners: Query<(&Banner, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), (Without<Pole>, Without<BuildingMark>, Without<Plate>)>,
     mut poles: Query<(&Pole, &mut Transform), (Without<Banner>, Without<BuildingMark>, Without<Plate>)>,
     mut marks: Query<(&BuildingMark, &mut Transform, &mut Visibility), (Without<Banner>, Without<Pole>, Without<Plate>)>,
-    mut plates: Query<(&Plate, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), (Without<Banner>, Without<Pole>, Without<BuildingMark>)>,
+    mut plates: Query<(&Plate, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (Without<Banner>, Without<Pole>, Without<BuildingMark>)>,
 ) {
     let (Some(c), Some(colours)) = (&s.sim.campaign, colours) else { return };
     let w = &s.sim.world;
@@ -94,7 +94,11 @@ fn sync_towns(
             ..default()
         });
     }
-    for (p, mut tr, mut mat) in &mut plates {
+    // The diamond is for reading from high up; close to, it would float
+    // across the streets at knee height (M14: where the townspeople stand).
+    let plates_shown = rig.dist > 300.0;
+    for (p, mut tr, mut mat, mut vis) in &mut plates {
+        vis.set_if_neq(if plates_shown { Visibility::Inherited } else { Visibility::Hidden });
         let (x, y, h) = base(p.0);
         let want = &colours.owner[match c.towns[p.0].owner {
             Some(Side::French) => 0,

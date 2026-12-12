@@ -178,18 +178,36 @@ pub fn soldier(u: &Uniform) -> Mesh {
     m.cuboid(&t, Vec3::new(0.0, 0.8, 0.08), Vec3::new(0.18, 0.08, 0.05), u.facings);
     m.cuboid(&t, Vec3::new(0.0, 1.08, -0.125), Vec3::new(0.035, 0.27, 0.01), white);
     m.cuboid(&t, Vec3::new(0.0, 1.06, 0.2), Vec3::new(0.16, 0.17, 0.08), rgb(80, 62, 44));
-    // Arms.
-    m.cuboid(&t, Vec3::new(-0.25, 1.05, -0.02), Vec3::new(0.055, 0.25, 0.06), u.coat);
-    m.cuboid(&t, Vec3::new(0.25, 1.05, -0.02), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    // Arms, the musket and the rammer are "parked": built in their own frames
+    // far above the figure, and placed by the figure shader each frame, so
+    // the drill (prime, load, ram, present, fire) can move them. Without the
+    // figure shader nothing would be drawn in the right place; every material
+    // that draws a soldier is a `FigureMaterial`.
+    let park = |part: f32| Transform::from_xyz(0.0, PARK_STEP * part, 0.0);
+    // Arms hang from the shoulder pivot (0.25 m out, 1.3 m up).
+    m.cuboid(&park(PART_LEFT_ARM), Vec3::new(0.0, -0.25, 0.0), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    m.cuboid(&park(PART_RIGHT_ARM), Vec3::new(0.0, -0.25, 0.0), Vec3::new(0.055, 0.25, 0.06), u.coat);
+    m.cuboid(&park(PART_LEFT_ARM), Vec3::new(0.0, -0.53, 0.0), Vec3::new(0.04, 0.035, 0.045), skin);
+    m.cuboid(&park(PART_RIGHT_ARM), Vec3::new(0.0, -0.53, 0.0), Vec3::new(0.04, 0.035, 0.045), skin);
     // Head and headgear.
     m.cuboid(&t, Vec3::new(0.0, 1.48, 0.0), Vec3::new(0.1, 0.11, 0.1), skin);
     headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), u, white);
-    // Shouldered musket with bayonet.
-    let musket = Transform::from_xyz(-0.3, 1.25, 0.02).with_rotation(Quat::from_rotation_z(0.12));
-    m.cuboid(&musket, Vec3::ZERO, Vec3::new(0.025, 0.72, 0.03), wood);
-    m.cuboid(&musket, Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.008, 0.23, 0.008), steel);
+    // Musket with bayonet, along its own y axis; the lock (black) at the grip.
+    m.cuboid(&park(PART_MUSKET), Vec3::ZERO, Vec3::new(0.025, 0.72, 0.03), wood);
+    m.cuboid(&park(PART_MUSKET), Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.012, 0.42, 0.012), steel);
+    m.cuboid(&park(PART_MUSKET), Vec3::new(0.0, -0.1, -0.035), Vec3::new(0.02, 0.05, 0.012), black);
+    m.cuboid(&park(PART_MUSKET), Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.008, 0.23, 0.008), steel);
+    // The rammer, drawn only while ramming.
+    m.cuboid(&park(PART_RAMMER), Vec3::ZERO, Vec3::new(0.006, 0.25, 0.006), steel);
     m.build()
 }
+
+/// Height between parked parts (see `soldier`): far above any figure.
+pub const PARK_STEP: f32 = 10.0;
+pub const PART_MUSKET: f32 = 2.0;
+pub const PART_LEFT_ARM: f32 = 3.0;
+pub const PART_RIGHT_ARM: f32 = 4.0;
+pub const PART_RAMMER: f32 = 5.0;
 
 /// Colour party: a pole with a regimental flag, carried by the centre company.
 pub fn colours(french: bool) -> Mesh {

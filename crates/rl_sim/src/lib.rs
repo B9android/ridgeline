@@ -19,6 +19,7 @@ pub mod politics;
 pub mod combat;
 pub mod custom;
 pub mod dispatch;
+pub mod drill;
 pub mod command;
 pub mod formation;
 pub mod march;
@@ -39,6 +40,7 @@ pub mod testkit;
 pub use combat::Morale;
 pub use command::{Contact, Courier, Directive, Intent, Officer};
 pub use formation::{Formation, SlotParams};
+pub use drill::{Drill, FireControl, FireMode};
 
 pub const TICKS_PER_SEC: i64 = 4;
 /// Works can be laid out this far from one of the side's units, metres.
@@ -207,6 +209,10 @@ pub struct Battalion {
     pub supplied: bool,
     /// M9: the corps the battalion belongs to (0 for the first, or only, one).
     pub corps: u8,
+    /// How its officers control its fire, and where it is in the volley cycle.
+    pub fire: FireControl,
+    /// Men standing when the ranks last closed (see `drill::close_ranks`).
+    pub closed: u32,
 }
 
 /// A field work: placed as a blueprint, built by labour.
@@ -272,9 +278,41 @@ pub enum Command {
     IssueBread { bn: u32 },
     /// M9: send a train's camp followers away.
     CutFollowers { side: Side, train: u32 },
+    /// Fire at will, by battalion volley, or by rank.
+    SetFire { bn: u32, mode: FireMode },
     /// M14: answer a demand from the government or a patron's mission.
     Answer { side: Side, task: u32, reply: politics::Reply },
 }
+
+/// What struck where (see [`Sim::impacts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpactKind {
+    /// A round shot's first graze: earth thrown up in a fountain.
+    Graze,
+    /// A ricochet striking the ground again, smaller each time.
+    Bounce,
+    /// Canister: a cone of balls kicking up the ground round the target.
+    Canister,
+    /// A musket ball striking the ground (a sample of the misses).
+    Ball,
+    /// A man struck down.
+    Hit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Impact {
+    /// Tick the shot was fired.
+    pub tick: u64,
+    pub kind: ImpactKind,
+    /// Where it was fired from and where it struck.
+    pub from: V2,
+    pub at: V2,
+}
+
+/// Impacts older than this many ticks are dropped.
+pub const IMPACT_TTL: u64 = 12 * TICKS_PER_SEC as u64;
+/// At most this many impacts are kept.
+pub const IMPACT_CAP: usize = 6000;
 
 /// A cavalry charge in progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +409,9 @@ pub struct Sim {
     pub custom: custom::Custom,
     /// M8: a marshal's orders riding to his units.
     pub dispatch: dispatch::Dispatches,
+    /// Where shot struck in the last few seconds: for the renderer and the
+    /// sound only (not hashed, not saved; nothing in the sim reads it).
+    pub impacts: Vec<Impact>,
     drill_rng: Rng,
     fire_rng: Rng,
     morale_rng: Rng,
@@ -407,6 +448,7 @@ impl Sim {
             will: will::ArmyWill::default(),
             custom: custom::Custom::default(),
             dispatch: dispatch::Dispatches::default(),
+            impacts: Vec::new(),
             world,
             tick: 0,
             clock,
@@ -564,6 +606,8 @@ impl Sim {
             hunger: ZERO,
             supplied: true,
             corps: 0,
+            fire: FireControl { fired: u64::MAX, ..FireControl::default() },
+            closed: men,
         });
         id
     }
@@ -595,7 +639,7 @@ impl Sim {
             | Command::Raise { side, .. }
             | Command::Adopt { side, .. }
             | Command::FormElites { side, .. } => Some(side),
-            Command::Dress { bn: b, .. } | Command::ForcedMarch { bn: b, .. } | Command::IssueBread { bn: b } => bn(b),
+            Command::Dress { bn: b, .. } | Command::ForcedMarch { bn: b, .. } | Command::IssueBread { bn: b } | Command::SetFire { bn: b, .. } => bn(b),
             Command::CutFollowers { side, .. } | Command::Answer { side, .. } => Some(side),
         }
     }
@@ -613,7 +657,7 @@ impl Sim {
     fn check(&self, cmd: Command) -> Result<(), Rejection> {
         let bn_ok = |bn: u32| if (bn as usize) < self.bns.len() { Ok(()) } else { Err(Rejection::NoSuchUnit) };
         match cmd {
-            Command::MoveTo { bn, .. } | Command::Halt { bn } | Command::SetFormation { bn, .. } | Command::RoadMarch { bn, .. } => bn_ok(bn),
+            Command::MoveTo { bn, .. } | Command::Halt { bn } | Command::SetFormation { bn, .. } | Command::RoadMarch { bn, .. } | Command::SetFire { bn, .. } => bn_ok(bn),
             Command::PlaceWork { side, kind, pos, .. } => {
                 if !self.rules(side).can_build(kind) {
                     return Err(Rejection::Locked);
@@ -745,6 +789,13 @@ impl Sim {
                 self.logistics.forced[bn as usize] = on;
             }
             Command::IssueBread { bn } => self.issue_bread(bn),
+            Command::SetFire { bn, mode } => {
+                let fc = &mut self.bns[bn as usize].fire;
+                fc.mode = mode;
+                fc.stage = drill::Stage::Loading;
+                fc.until = 0;
+                fc.rank = 0;
+            }
             Command::CutFollowers { train, .. } => self.logistics.trains[train as usize].followers = false,
             Command::Answer { side, task, reply } => self.exec_answer(side, task, reply),
             Command::Dress { bn, coat, facings, headgear } => {
@@ -789,7 +840,10 @@ impl Sim {
         if k == 1 && (!self.lod || self.bns.iter().any(|b| !b.aggregated && b.alive > 0)) {
             phase!(8, self.fire_step());
             phase!(9, self.shock_step());
-            phase!(10, self.morale_step());
+            phase!(10, {
+                self.morale_step();
+                self.close_ranks_step();
+            });
         }
         phase!(11, self.will_step());
         phase!(12, self.march_step());
@@ -811,11 +865,16 @@ impl Sim {
     fn formation_step(&mut self) {
         let recovery = [self.armies[0].rules.cohesion_recovery, self.armies[1].rules.cohesion_recovery];
         let dtk = self.dtk();
+        let mut reformed = Vec::new();
         for b in &mut self.bns {
             if let Some((f, left)) = b.changing {
                 if b.formation != f {
                     b.formation = f;
                     b.cohesion = (b.cohesion - fx(15, 100)).max(fx(3, 10));
+                    // Men who have lost comrades close up in the new shape.
+                    if b.alive < b.men && b.kind != Arm::Artillery {
+                        reformed.push(b.id as usize);
+                    }
                 }
                 // M9: a quiet minute counts down a minute's drill.
                 let k = self.op_k as u32;
@@ -823,6 +882,9 @@ impl Sim {
             } else if b.dest.is_none() {
                 b.cohesion = (b.cohesion + recovery[b.side.idx()] * dtk).min(fx(95, 100));
             }
+        }
+        for i in reformed {
+            self.close_ranks(i);
         }
     }
 

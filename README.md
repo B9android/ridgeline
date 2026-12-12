@@ -57,6 +57,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--replay file` | M7: watch a save as a replay: the free camera, Space and + / - as usual, `[` / `]` jump five minutes back or forward (Shift: half an hour), Home and End; the bar checks the state hash when the replay reaches the end of the save |
 | `--script file` | Play from a script of mouse and key input with screenshots, e.g. under `xvfb-run` (see `crates/rl_game/src/playtest.rs`): play-tests of whole interactions without a person at the keys |
 | `--screenshot out.png [--frames N]` | Render N frames, save a screenshot and exit (works headless under `xvfb-run` with Mesa's software Vulkan). `tools/shots.sh out_dir` renders the whole visual regression set |
+| `--version` | Print the version and git commit and exit. The same text is always shown in the bottom-left corner of the window and in its title bar, so quote it when reporting a bug |
 
 ### Controls
 
