@@ -46,6 +46,7 @@ mod towns;
 mod units;
 mod water;
 mod weather;
+mod weather_fx;
 mod works;
 
 use bevy::prelude::*;
@@ -210,7 +211,7 @@ impl Plugin for RidgelinePlugin {
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, weather_fx::WeatherFxPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)

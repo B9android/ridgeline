@@ -149,6 +149,30 @@ pub fn cannon(seed: u64) -> Vec<f32> {
     normalise(out, 1.0)
 }
 
+/// graphics: thunder: a sharp crack for a near strike, then a long rolling
+/// rumble that swells and fades as the sound comes in from along the bolt.
+pub fn thunder(seed: u64) -> Vec<f32> {
+    let mut n = Noise(seed | 1);
+    let len = secs(5.5);
+    let (mut lp1, mut lp2, mut lp3, mut out) = (0.0f32, 0.0f32, 0.0f32, Vec::with_capacity(len));
+    let mut swell = 0.0f32;
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        let x = n.next();
+        lp1 += (x - lp1) * 0.05;
+        lp2 += (lp1 - lp2) * 0.04;
+        lp3 += (lp2 - lp3) * 0.03;
+        // Rolls: slow random swells in the rumble.
+        if i % 2048 == 0 {
+            swell = 0.4 + 0.6 * (n.next() * 0.5 + 0.5);
+        }
+        let crack = x * (-t / 0.05).exp() * 0.6 + lp1 * 3.0 * (-t / 0.35).exp();
+        let roll = lp3 * 22.0 * swell * (t / 0.4).min(1.0) * (-t / 1.9).exp();
+        out.push(crack + roll);
+    }
+    normalise(out, 1.0)
+}
+
 /// One drum stroke.
 fn stroke(n: &mut Noise, out: &mut [f32], at: usize, gain: f32) {
     for j in 0..secs(0.12) {
@@ -210,6 +234,20 @@ pub struct Sounds {
     drums: Handle<Clip>,
     day: Handle<Clip>,
     night: Handle<Clip>,
+    thunder: Vec<Handle<Clip>>,
+}
+
+/// graphics: play a peal of thunder now, `vol` 0..1 (the caller delays it
+/// by the distance to the strike). Nothing if muted.
+pub fn play_thunder(commands: &mut Commands, sounds: &Sounds, state: &SoundState, k: usize, vol: f32) {
+    if state.muted || vol < 0.02 {
+        return;
+    }
+    commands.spawn((
+        AudioPlayer(sounds.thunder[k % sounds.thunder.len()].clone()),
+        PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(vol), speed: 0.9 + (k % 5) as f32 * 0.04, ..default() },
+        Voice,
+    ));
 }
 
 /// Sound state: muted, and what was heard last frame.
@@ -247,7 +285,8 @@ fn make_sounds(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
     let mut add = |v: Vec<f32>| clips.add(Clip { samples: v.into() });
     let volleys = (0..4u64).map(|k| add(volley(11 + k))).collect();
     let cannons = (0..3u64).map(|k| add(cannon(31 + k))).collect();
-    let sounds = Sounds { volleys, cannons, drums: add(drums()), day: add(field(true)), night: add(field(false)) };
+    let thunder = (0..3u64).map(|k| add(thunder(71 + k))).collect();
+    let sounds = Sounds { volleys, cannons, drums: add(drums()), day: add(field(true)), night: add(field(false)), thunder };
     commands.insert_resource(sounds);
 }
 
@@ -396,6 +435,7 @@ mod tests {
             ("cannon", cannon(3), 2.4),
             ("drums", drums(), 2.0),
             ("field", field(true), 8.0),
+            ("thunder", thunder(3), 5.5),
         ] {
             assert_eq!(v.len(), secs(len), "{name} length");
             assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{name} in range");
