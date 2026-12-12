@@ -58,6 +58,7 @@ fn order_buttons() -> Vec<(&'static str, &'static str, Action, &'static str, &'s
         ("1", "Line", Action::Key(KeyCode::Digit1), "Form line: every musket can bear (1)", FOOT),
         ("2", "Column", Action::Key(KeyCode::Digit2), "Form column: quick on the march, weight in the charge (2)", FOOT),
         ("3", "Square", Action::Key(KeyCode::Digit3), "Form square: proof against horse, a fine target for guns (3)", FOOT),
+        ("V", "Fire", Action::Key(KeyCode::KeyV), "Fire at will, by battalion volley, or by rank: each press the next (V)", FOOT),
         ("H", "Halt", Action::Key(KeyCode::KeyH), "Halt where they stand (H)", ANY),
         ("R-click", "March", pick(None, "Click the ground to march there"), "March to a point; they keep their places (right-click the ground)", ANY),
         (
@@ -234,7 +235,11 @@ fn update(
                 let d = ((cx - bx).powi(2) + (cy - by).powi(2)).sqrt();
                 facts += &format!("\nA courier is {:.0} m off with new orders", d);
             }
-            let sub = format!("{} · {} · {}", arm_name(b.kind), b.formation.name(), b.morale.name());
+            let sub = if b.kind == Arm::Infantry {
+                format!("{} · {} · {} · {}", arm_name(b.kind), b.formation.name(), b.fire.mode.name(), b.morale.name())
+            } else {
+                format!("{} · {} · {}", arm_name(b.kind), b.formation.name(), b.morale.name())
+            };
             (given.of(b).to_string(), sub, cap(&roster::doing(sim, b)), facts)
         }
         [] => (
