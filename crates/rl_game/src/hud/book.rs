@@ -836,7 +836,7 @@ fn reader(p: &mut ChildSpawnerCommands, f: &HudFonts, book: &[Leaf], page: usize
     );
     section_head(p, f, "How to use it");
     for line in [
-        "Rest the pointer on anything on the papers or the field, and a note appears. Where the note has an article in this book, its first line is given in italic.",
+        "Rest the pointer on anything on the papers or the field, and a note appears. Where the note has an article in this book, its first line follows in a softer ink, with the title of the article beneath.",
         "Press F1 while the pointer rests there, and the book opens at that article.",
         "Click the right-hand page, or roll the wheel, to turn over; the left-hand page to turn back. The tabs on the fore-edge go to each chapter, and words in red go to other articles.",
         "While the book is open the clock stands still. F1 or Esc shuts it.",

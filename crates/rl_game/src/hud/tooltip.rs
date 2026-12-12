@@ -3,7 +3,7 @@
 //!
 //! When what is under the cursor has a handbook entry (a [`Lore`] up the
 //! tree, or the unit's formation or arm, or a town), the tip adds the entry's
-//! line in italic and says F1 opens its page; [`HoveredLore`] tells the book.
+//! line in a softer ink and says F1 opens its page; [`HoveredLore`] tells the book.
 
 use super::{HudFonts, HudPointer, Tip, roster::unit_tip, set_text, show, theme::*};
 use crate::{
@@ -54,13 +54,15 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
             (label(&fonts.body, "", 14.0, INK), TooltipText, Pickable::IGNORE),
             (
                 Text::new(""),
-                TextFont { style: bevy::text::FontStyle::Italic, ..font(&fonts.body, 14.0) },
+                // Upright: an italic line is measured narrower than it is drawn and
+                // would spill out of the paper.
+                font(&fonts.body, 14.0),
                 TextColor(INK_SOFT),
                 Node { margin: UiRect::top(px(3)), ..default() },
                 TooltipLore,
                 Pickable::IGNORE,
+                children![(TextSpan::new(""), font(&fonts.title, 11.0), TextColor(INK_SOFT), TooltipHint)],
             ),
-            (label(&fonts.title, "", 11.0, INK_FAINT), Node { margin: UiRect::top(px(2)), ..default() }, TooltipHint, Pickable::IGNORE),
         ],
     ));
 }
@@ -131,7 +133,8 @@ fn update(
     windows: Query<&Window>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut tooltip: Query<(&mut Node, &ComputedNode), With<Tooltip>>,
-    mut texts: Query<(&mut Text, &mut Node, Has<TooltipText>, Has<TooltipLore>), (Without<Tooltip>, Or<(With<TooltipText>, With<TooltipLore>, With<TooltipHint>)>)>,
+    mut texts: Query<(&mut Text, &mut Node, Has<TooltipText>), (Without<Tooltip>, Or<(With<TooltipText>, With<TooltipLore>)>)>,
+    mut hints: Query<&mut TextSpan, With<TooltipHint>>,
     mut hovered: ResMut<HoveredLore>,
     mut rest: Local<(Option<Entity>, f32)>,
 ) {
@@ -199,17 +202,22 @@ fn update(
     // The entry's line, unless the tip already says it.
     let line = entry.map_or("", |e| e.tip);
     let line = if tip.contains(line) { "" } else { line };
-    let hint = entry.map_or(String::new(), |e| format!("F1: the handbook, \u{201c}{}\u{201d}", e.title));
-    for (mut t, mut n, main, is_lore) in &mut texts {
-        let v = if main {
-            tip.as_str()
-        } else if is_lore {
-            line
-        } else {
-            hint.as_str()
-        };
+    let hint = entry.map_or(String::new(), |e| format!("{}F1: the handbook, \u{201c}{}\u{201d}", if line.is_empty() { "" } else { "\n" }, e.title));
+    // A fixed measure when the handbook adds its lines: wrapped text in a
+    // box that sizes to its content was measured a line short.
+    let want = if entry.is_some() { px(360) } else { Val::Auto };
+    if node.width != want {
+        node.width = want;
+    }
+    for mut h in &mut hints {
+        if h.0 != hint {
+            h.0.clone_from(&hint);
+        }
+    }
+    for (mut t, mut n, main) in &mut texts {
+        let v = if main { tip.as_str() } else { line };
         set_text(&mut t, v);
-        show(&mut n, !v.is_empty());
+        show(&mut n, main || entry.is_some());
     }
     // Beside the cursor, flipped to stay on screen.
     let size = computed.size() * computed.inverse_scale_factor();
