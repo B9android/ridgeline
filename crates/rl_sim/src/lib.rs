@@ -9,7 +9,7 @@
 //! Perception and command slot in ahead of fire in M3.
 
 use rl_core::{Fx, ONE, Rng, StateHasher, Stream, V2, ZERO, fx, fxi, stream_seed};
-use rl_rules::{Loadout, Rules, WorkKind};
+use rl_rules::{Loadout, Rules, Unlock, WorkKind};
 use rl_world::{Ground, World};
 use std::sync::Arc;
 
@@ -74,6 +74,10 @@ pub struct Tally {
     pub kills: [[u32; 3]; 2],
     pub routs_shock: [u32; 2],
     pub routs_fire: [u32; 2],
+    /// M11: enemy men struck by skirmishers beyond musket range, and enemy
+    /// battalions broken by a cavalry charge.
+    pub screen_hits: [u32; 2],
+    pub routs_horse: [u32; 2],
 }
 
 /// The arm of service of a unit.
@@ -843,6 +847,10 @@ impl Sim {
         let world = self.world.clone();
         let cond = self.weather.conditions();
         let paces = [&self.armies[0].rules, &self.armies[1].rules].map(|r| (r.pace_line, r.pace_column, r.pace_square));
+        let approach_pct = [self.armies[0].rules.cav_approach_pct, self.armies[1].rules.cav_approach_pct];
+        // M11: horse artillery trots with the cavalry.
+        let gun_pace = [&self.armies[0].rules, &self.armies[1].rules]
+            .map(|r| if r.has(Unlock::HorseArtillery) { fx(rl_rules::HORSE_GUN_PACE_DM, 10) } else { fx(8, 10) });
         let mut arrived = Vec::new();
         let (dtk, k) = (self.dtk(), self.op_k);
         // M9: forced marches, bare feet and gun teams set the pace.
@@ -879,9 +887,11 @@ impl Sim {
                 _ if b.kind == Arm::Cavalry => match (b.morale, b.charge) {
                     (Morale::Routing, _) => fxi(6),
                     (_, Some(Charge { galloping: true, .. })) => fxi(8),
+                    // M11: trained squadrons trot to the start line.
+                    (_, Some(_)) => fx(35, 10) * fx(approach_pct[b.side.idx()], 100),
                     _ => fx(35, 10),
                 },
-                _ if b.kind == Arm::Artillery => fx(8, 10),
+                _ if b.kind == Arm::Artillery => gun_pace[b.side.idx()],
                 _ if b.morale == Morale::Routing => pc * fx(13, 10),
                 Formation::Line => pl,
                 Formation::Column => pc,

@@ -98,6 +98,12 @@ fn effects_tip(d: &Doctrine) -> String {
     t
 }
 
+/// M11: what a doctrine does to the physical numbers of an untrained army,
+/// one line per effect ("Form square: 45 s -> 30 s").
+fn physical_lines(d: &Doctrine) -> Vec<String> {
+    rl_rules::Rules::baseline().effect_lines(d).into_iter().map(|l| l.replace("->", "\u{2192}")).collect()
+}
+
 fn backdrop(commands: &mut Commands, sheet: Sheet) -> Entity {
     commands
         .spawn((
@@ -190,6 +196,9 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                                                 format!("{} pt · after {}", d.cost, req.join(", "))
                                             };
                                             c.spawn(label(&f.body, sub, 12.0, INK_SOFT));
+                                            for line in physical_lines(d) {
+                                                c.spawn(label(&f.body, line, 11.0, INK));
+                                            }
                                             c.spawn((
                                                 label(&f.title, "", 12.0, INK_SOFT),
                                                 DocState(ix),
