@@ -28,9 +28,11 @@ struct Drop(u32);
 struct DropLook {
     rain_mesh: Handle<Mesh>,
     snow_mesh: Handle<Mesh>,
+    hail_mesh: Handle<Mesh>,
     rain: Handle<StandardMaterial>,
     snow: Handle<StandardMaterial>,
-    /// Which kind the drops show now: 0 none, 1 rain, 2 snow.
+    /// Which kind the drops show now: 0 none, 1 rain, 2 snow, 3 hail
+    /// (graphics: a storm on a cool day brings hail with the rain).
     kind: u8,
 }
 
@@ -57,6 +59,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
         ..default()
     });
     let snow = mats.add(StandardMaterial { base_color: Color::srgb(0.96, 0.97, 1.0), unlit: true, ..default() });
+    let hail_mesh = meshes.add(Cuboid::new(0.06, 0.09, 0.06));
     for i in 0..DROPS as u32 {
         commands.spawn((
             Drop(i),
@@ -68,7 +71,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             DespawnOnExit(AppState::Battle),
         ));
     }
-    commands.insert_resource(DropLook { rain_mesh, snow_mesh, rain, snow, kind: 0 });
+    commands.insert_resource(DropLook { rain_mesh, snow_mesh, hail_mesh, rain, snow, kind: 0 });
 }
 
 fn hash(i: u32, k: u32) -> f32 {
@@ -90,7 +93,9 @@ fn fall(
     mut drops: Query<(&Drop, &mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let w = &s.sim.weather;
+    let cool = w.temp_c.to_num::<f32>() < 14.0;
     let kind = match w.sky {
+        Sky::Storm if cool => 3,
         Sky::Rain | Sky::Storm => 1,
         Sky::Snow => 2,
         _ => 0,
@@ -107,7 +112,11 @@ fn fall(
     };
     let centre = cam.translation() + cam.forward() * (BOX_M * 0.6);
     let t = time.elapsed_secs();
-    let (speed, drift) = if kind == 2 { (1.3, 0.6) } else { (11.0, 1.5) };
+    let (speed, drift) = match kind {
+        2 => (1.3, 0.6),
+        3 => (13.0, 1.5),
+        _ => (11.0, 1.5),
+    };
     let wind = if w.sky == Sky::Storm { Vec2::new(4.0, 1.5) } else { Vec2::new(drift, 0.3) };
     let side = BOX_M * 2.0;
     for (d, mut tr, mut vis, mut mesh, mut mat) in &mut drops {
@@ -117,8 +126,14 @@ fn fall(
             *vis = want;
         }
         if changed && kind != 0 {
-            mesh.0 = if kind == 2 { look.snow_mesh.clone() } else { look.rain_mesh.clone() };
-            mat.0 = if kind == 2 { look.snow.clone() } else { look.rain.clone() };
+            // In a hailstorm one drop in three is a hailstone.
+            let hail = kind == 3 && d.0 % 3 == 0;
+            mesh.0 = match kind {
+                2 => look.snow_mesh.clone(),
+                _ if hail => look.hail_mesh.clone(),
+                _ => look.rain_mesh.clone(),
+            };
+            mat.0 = if kind == 2 || hail { look.snow.clone() } else { look.rain.clone() };
         }
         if !on {
             continue;
@@ -135,7 +150,7 @@ fn fall(
             q.z += (t * 1.3 + ph * std::f32::consts::TAU).cos() * 0.35;
         }
         tr.translation = q;
-        tr.rotation = if kind == 1 {
+        tr.rotation = if kind == 1 || (kind == 3 && d.0 % 3 != 0) {
             Quat::from_rotation_arc(Vec3::Y, Vec3::new(wind.x, speed, -wind.y).normalize())
         } else {
             Quat::IDENTITY
