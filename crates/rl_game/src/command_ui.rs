@@ -298,7 +298,8 @@ fn check_outcome(mut s: ResMut<SimRes>, mut out: ResMut<Outcome>) {
 }
 
 /// Y: doctrine menu. P: building menu of our town nearest the cursor.
-/// Number keys pick from an open menu; Esc or the same key closes it.
+/// Number keys pick from the building menu (the School of War uses them
+/// to change tree); Esc or the same key closes it.
 fn menus(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
@@ -347,15 +348,8 @@ fn menus(
     let Some(n) = digits.iter().position(|&k| keys.just_pressed(k)) else { return };
     match *menu {
         Menu::None => {}
-        Menu::Doctrine => {
-            let open = s.sim.armies[PLAYER.idx()].loadout.available();
-            if let Some(d) = open.get(n)
-                && let Some(ix) = rl_rules::DOCTRINES.iter().position(|x| x.id == d.id)
-            {
-                orders.write(Order::Sim(Command::Adopt { side: PLAYER, doctrine: ix as u8 }));
-                *menu = Menu::None;
-            }
-        }
+        // The School of War takes 1-8 itself, to change tree.
+        Menu::Doctrine => {}
         Menu::Build(town) => {
             if let Some(&b) = Building::ALL.get(n) {
                 orders.write(Order::Sim(Command::Build { side: PLAYER, town, building: b }));
