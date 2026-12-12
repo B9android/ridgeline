@@ -14,12 +14,13 @@
 
 use super::{
     Action, HudFonts, HudPointer, Lore,
+    tooltip::HoveredLore,
     card::Hoverable,
     screens::Screen,
     theme::*,
 };
 use crate::{
-    AppState, GameSet,
+    AppState,
     input::PLAYER,
     lore::{self, Chapter, Entry},
     sim_bridge::SimRes,
@@ -38,9 +39,17 @@ use bevy::{
 pub fn plugin(app: &mut App) {
     app.init_resource::<Book>()
         .add_systems(OnEnter(AppState::Battle), setup)
-        .add_systems(PreUpdate, open_keys.after(PickingSystems::Last).before(super::pointer).run_if(in_state(AppState::Battle)))
-        .add_systems(Update, (wheel, draw, leaf).chain().in_set(GameSet::Present))
+        .add_systems(
+            PreUpdate,
+            open_keys.after(PickingSystems::Last).before(super::pointer).run_if(book_shown),
+        )
+        .add_systems(Update, (wheel, draw, leaf, rustle).chain().run_if(book_shown))
         .add_observer(on_click);
+}
+
+/// The book can be read in the field and from the main menu.
+fn book_shown(state: Option<Res<State<AppState>>>) -> bool {
+    state.is_some_and(|s| matches!(s.get(), AppState::Battle | AppState::Menu))
 }
 
 /// The mouse and the keys, mouse first.
@@ -62,6 +71,8 @@ pub const KEYS: &[(&str, &str)] = &[
 /// One page of the book.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Page {
+    /// The marbled paste-down inside the front board, with a bookplate.
+    Endpaper,
     Title,
     Contents,
     Chapter(Chapter),
@@ -73,7 +84,7 @@ enum Page {
 
 /// Every page, in order, always an even number (spreads of two).
 fn pages() -> Vec<Page> {
-    let mut p = vec![Page::Title, Page::Contents];
+    let mut p = vec![Page::Endpaper, Page::Title, Page::Contents];
     for c in Chapter::ALL {
         p.push(Page::Chapter(c));
         p.extend(lore::chapter(c).map(Page::Entry));
@@ -167,11 +178,19 @@ fn open_keys(
     lore_q: Query<&Lore>,
     parents: Query<&ChildOf>,
     hp: Res<HudPointer>,
+    hovered: Res<HoveredLore>,
+    state: Res<State<AppState>>,
     mut screen: ResMut<Screen>,
     mut book: ResMut<Book>,
 ) {
+    let menu = *state.get() == AppState::Menu;
+    // On the main menu nothing else owns Esc while the book is open.
+    if menu && *screen == Screen::Handbook && keys.just_pressed(KeyCode::Escape) {
+        *screen = Screen::None;
+        return;
+    }
     let f1 = keys.just_pressed(KeyCode::F1);
-    let right = mouse.just_pressed(MouseButton::Right) && hp.over_ui && hp.targeting.is_none();
+    let right = !menu && mouse.just_pressed(MouseButton::Right) && hp.over_ui && hp.targeting.is_none();
     if !f1 && !right {
         return;
     }
@@ -195,6 +214,8 @@ fn open_keys(
             None
         })
     });
+    // F1 over the field: the unit, town or ground the tooltip is showing.
+    let key = key.or(if f1 && !menu { hovered.0 } else { None });
     if right && key.is_none() {
         return;
     }
@@ -245,7 +266,8 @@ fn draw(
     screen: Res<Screen>,
     roots: Query<Entity, With<Root>>,
     fonts: Res<HudFonts>,
-    s: Res<SimRes>,
+    s: Option<Res<SimRes>>,
+    state: Res<State<AppState>>,
     mut book: ResMut<Book>,
 ) {
     if *screen != Screen::Handbook {
@@ -262,6 +284,8 @@ fn draw(
         commands.entity(e).despawn();
     }
     book.drawn = Some(book.spread);
+    // A sim left over from the last game is not this book's business on the menu.
+    let sim = s.as_ref().filter(|_| *state.get() == AppState::Battle).map(|s| &s.sim);
     let all = pages();
     let f = &*fonts;
     let spread = book.spread;
@@ -299,7 +323,7 @@ fn draw(
             ))
             .with_children(|b| {
                 for (k, right) in [(spread, false), (spread + 1, true)] {
-                    page(b, f, &s.sim, &all, k, right);
+                    page(b, f, sim, &all, k, right);
                     if !right {
                         b.spawn((Node { width: px(6), height: px(PAGE_H), ..default() }, BackgroundColor(SPINE)));
                     }
@@ -391,7 +415,7 @@ fn roman(mut n: usize) -> String {
     s
 }
 
-fn page(b: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Page], k: usize, right: bool) {
+fn page(b: &mut ChildSpawnerCommands, f: &HudFonts, sim: Option<&rl_sim::Sim>, all: &[Page], k: usize, right: bool) {
     let what = all.get(k).copied().unwrap_or(Page::Blank);
     b.spawn((
         Node {
@@ -402,14 +426,14 @@ fn page(b: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Pa
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(PAPER_PAGE),
+        BackgroundColor(if what == Page::Endpaper { Color::srgb(0.47, 0.25, 0.18) } else { PAPER_PAGE }),
         // Shade toward the spine, where the paper curves into the binding.
         BoxShadow::new(Color::srgba(0.25, 0.15, 0.05, 0.35), px(if right { 6 } else { -6 }), px(0), px(-8), px(14)),
         Act::Turn(if right { 1 } else { -1 }),
     ))
     .with_children(|p| {
         // Running head.
-        if !matches!(what, Page::Title | Page::Blank) {
+        if !matches!(what, Page::Endpaper | Page::Title | Page::Blank) {
             let head = match what {
                 Page::Contents => "Contents".to_string(),
                 _ => chapter_of(all, k).unwrap_or("").to_string(),
@@ -425,13 +449,18 @@ fn page(b: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Pa
         p.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: px(6), ..default() }).with_children(|c| {
             body(c, f, sim, all, what);
         });
-        // Folio.
-        if k > 1 && !matches!(what, Page::Blank) {
-            p.spawn((
-                label(&f.body, (k - 1).to_string(), 12.0, INK_SOFT),
-                Node { align_self: AlignSelf::Center, ..default() },
-                Pickable::IGNORE,
-            ));
+        // The foot: the folio, and the catchword (the first word of the next page).
+        if k > 2 && !matches!(what, Page::Blank) {
+            p.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                r.spawn((Node { width: px(90), ..default() }, Pickable::IGNORE));
+                r.spawn((label(&f.body, folio(k).to_string(), 12.0, INK_SOFT), Pickable::IGNORE));
+                r.spawn((
+                    label(&f.body, catchword(all.get(k + 1).copied()), 12.0, INK_SOFT),
+                    TextLayout::justify(Justify::Right),
+                    Node { width: px(90), ..default() },
+                    Pickable::IGNORE,
+                ));
+            });
         }
     });
 }
@@ -449,9 +478,10 @@ fn centred(c: &mut ChildSpawnerCommands, font: &Handle<Font>, s: impl Into<Strin
     ));
 }
 
-fn body(c: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Page], what: Page) {
+fn body(c: &mut ChildSpawnerCommands, f: &HudFonts, sim: Option<&rl_sim::Sim>, all: &[Page], what: Page) {
     match what {
         Page::Blank => {}
+        Page::Endpaper => endpaper(c, f),
         Page::Title => {
             c.spawn(Node { height: px(70), ..default() });
             centred(c, &f.title, "Instructions", 34.0, INK);
@@ -480,14 +510,27 @@ fn body(c: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Pa
             }
             for (n, (title, at)) in rows.into_iter().enumerate() {
                 c.spawn((
-                    Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, padding: UiRect::vertical(px(2)), ..default() },
+                    Node { flex_direction: FlexDirection::Row, align_items: AlignItems::FlexEnd, padding: UiRect::vertical(px(2)), ..default() },
                     Act::Goto(at),
                     Hoverable,
-                    children![
-                        (label(&f.body, format!("{}.  {title}", roman(n + 1).to_uppercase()), 16.0, INK), Pickable::IGNORE),
-                        (label(&f.body, (at - 1).to_string(), 16.0, INK_SOFT), Pickable::IGNORE),
-                    ],
-                ));
+                ))
+                .with_children(|r| {
+                    r.spawn((label(&f.body, format!("{}.  {title}", roman(n + 1).to_uppercase()), 16.0, INK), Node { flex_shrink: 0.0, ..default() }, Pickable::IGNORE));
+                    // Dot leaders, clipped to the gap between the title and the page.
+                    r.spawn((
+                        Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), height: px(18), overflow: Overflow::clip(), margin: UiRect::horizontal(px(6)), ..default() },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|d| {
+                        d.spawn((
+                            label(&f.body, ". ".repeat(80), 14.0, INK_FAINT),
+                            TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                            Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() },
+                            Pickable::IGNORE,
+                        ));
+                    });
+                    r.spawn((label(&f.body, folio(at).to_string(), 16.0, INK_SOFT), Node { flex_shrink: 0.0, ..default() }, Pickable::IGNORE));
+                });
             }
             c.spawn(Node { height: px(14), ..default() });
             text(c, &f.body, "Right-click anything on your papers that you would know more of, and this book opens at its page.", 13.0, INK_SOFT);
@@ -507,8 +550,8 @@ fn body(c: &mut ChildSpawnerCommands, f: &HudFonts, sim: &rl_sim::Sim, all: &[Pa
             text(c, &f.body, e.tip, 15.0, INK_SOFT);
             c.spawn(rule());
             text(c, &f.title, "In the field", 13.0, INK);
-            text(c, &f.body, e.game, 15.0, INK);
-            if let Some(n) = lore::live(e.key, sim, PLAYER) {
+            initialled(c, f, e.game);
+            if let Some(n) = sim.and_then(|sim| lore::live(e.key, sim, PLAYER)) {
                 text(c, &f.body, n, 14.0, Color::srgb(0.18, 0.24, 0.42));
             }
             text(c, &f.title, "From the late wars", 13.0, INK);
@@ -578,5 +621,106 @@ mod tests {
             assert!(page_of(e.key).is_some(), "{} is not in the book", e.key);
         }
         assert_eq!(roman(9), "ix");
+    }
+}
+
+/// The printed page number: the endpaper and the title page carry none.
+fn folio(k: usize) -> usize {
+    k.saturating_sub(2)
+}
+
+/// The catchword at the foot of a page: the first word of the next.
+fn catchword(next: Option<Page>) -> String {
+    match next {
+        Some(Page::Chapter(_)) | Some(Page::KeysHead) => "CHAP.".into(),
+        Some(Page::Entry(e)) => e.title.split(' ').next().unwrap_or("").to_string(),
+        Some(Page::Keys) => KEYS.first().map_or("", |k| k.0).split(' ').next().unwrap_or("").to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The red of a raised initial.
+const RUBRIC: Color = Color::srgb(0.62, 0.14, 0.10);
+
+/// A paragraph that opens with a raised initial in red; the initial takes
+/// any opening quote with it.
+fn initialled(c: &mut ChildSpawnerCommands, f: &HudFonts, s: &str) {
+    let at = s.char_indices().find(|(_, ch)| ch.is_alphanumeric()).map_or(0, |(i, ch)| i + ch.len_utf8());
+    let (first, rest) = s.split_at(at);
+    c.spawn((
+        Text::default(),
+        font(&f.body, 15.0),
+        TextColor(INK),
+        Node { max_width: px(PAGE_W - 70.0), ..default() },
+        Pickable::IGNORE,
+    ))
+    .with_children(|t| {
+        t.spawn((TextSpan::new(first), font(&f.title, 26.0), TextColor(RUBRIC)));
+        t.spawn((TextSpan::new(rest), font(&f.body, 15.0), TextColor(INK)));
+    });
+}
+
+/// The marbled paste-down inside the front board, and the bookplate on it.
+fn endpaper(c: &mut ChildSpawnerCommands, f: &HudFonts) {
+    let blot = |x: f32, y: f32, col: Color| {
+        Gradient::Radial(RadialGradient::new(
+            UiPosition::new(Vec2::new(-0.5 + x, -0.5 + y), px(0), px(0)),
+            RadialGradientShape::FarthestCorner,
+            vec![ColorStop::new(col, percent(0)), ColorStop::new(col.with_alpha(0.0), percent(38))],
+        ))
+    };
+    c.spawn((
+        Node { position_type: PositionType::Absolute, left: px(-38), right: px(-30), top: px(-26), bottom: px(-22), ..default() },
+        BackgroundGradient(vec![
+            blot(0.2, 0.15, Color::srgba(0.20, 0.27, 0.45, 0.55)),
+            blot(0.8, 0.35, Color::srgba(0.75, 0.55, 0.25, 0.45)),
+            blot(0.35, 0.6, Color::srgba(0.55, 0.12, 0.10, 0.55)),
+            blot(0.75, 0.85, Color::srgba(0.20, 0.27, 0.45, 0.5)),
+            blot(0.1, 0.9, Color::srgba(0.75, 0.55, 0.25, 0.4)),
+        ]),
+        Pickable::IGNORE,
+    ));
+    c.spawn((Node { flex_grow: 1.0, ..default() }, Pickable::IGNORE));
+    c.spawn((
+        Node {
+            align_self: AlignSelf::Center,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(px(26), px(16)),
+            border: UiRect::all(px(3)),
+            row_gap: px(4),
+            ..default()
+        },
+        BackgroundColor(PAPER_PAGE),
+        BorderColor::all(INK_SOFT),
+        BoxShadow::new(Color::srgba(0.0, 0.0, 0.0, 0.3), px(1), px(2), px(0), px(4)),
+        Pickable::IGNORE,
+    ))
+    .with_children(|b| {
+        b.spawn((label(&f.title, "Ex Libris", 20.0, INK), Pickable::IGNORE));
+        b.spawn((label(&f.body, "an officer of the line,", 14.0, INK_SOFT), Pickable::IGNORE));
+        b.spawn((label(&f.body, "newly come to the army", 14.0, INK_SOFT), Pickable::IGNORE));
+    });
+    c.spawn((Node { flex_grow: 1.2, ..default() }, Pickable::IGNORE));
+}
+
+/// A rustle of paper each time a leaf starts to turn.
+fn rustle(
+    mut commands: Commands,
+    book: Res<Book>,
+    sounds: Option<Res<crate::sound::Sounds>>,
+    state: Option<Res<crate::sound::SoundState>>,
+    mut last: Local<Option<f32>>,
+) {
+    let Some((t0, _)) = book.turning else { return };
+    if *last == Some(t0) {
+        return;
+    }
+    *last = Some(t0);
+    if state.is_some_and(|s| s.muted) {
+        return;
+    }
+    if let Some(sounds) = sounds {
+        commands.spawn((AudioPlayer(sounds.page.clone()), PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(0.8))));
     }
 }

@@ -202,9 +202,32 @@ pub fn field(birds: bool) -> Vec<f32> {
     normalise(out, 0.5)
 }
 
+/// A leaf of the handbook turning: a rustle of paper that swells as the
+/// leaf lifts, and a soft flap as it settles.
+pub fn page(seed: u64) -> Vec<f32> {
+    let mut n = Noise(seed | 1);
+    let len = secs(0.5);
+    let (mut lo, mut hi, mut out) = (0.0f32, 0.0f32, Vec::with_capacity(len));
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        let x = n.next();
+        // Band-pass: the crackle of paper sits in the upper middle.
+        lo += (x - lo) * 0.55;
+        hi += (lo - hi) * 0.08;
+        let band = lo - hi;
+        let rustle = (t / 0.32).min(1.0).powi(2) * (-(t - 0.32).max(0.0) / 0.05).exp();
+        let crackle = if n.next() > 0.93 { 1.6 } else { 1.0 };
+        let flap = if t > 0.33 { (-(t - 0.33) / 0.025).exp() * (t * 900.0).sin() * 0.35 } else { 0.0 };
+        out.push(band * rustle * crackle + flap);
+    }
+    normalise(out, 0.45)
+}
+
 /// The synthesised clips.
 #[derive(Resource)]
 pub struct Sounds {
+    /// A leaf of the handbook turning.
+    pub page: Handle<Clip>,
     volleys: Vec<Handle<Clip>>,
     cannons: Vec<Handle<Clip>>,
     drums: Handle<Clip>,
@@ -247,7 +270,7 @@ fn make_sounds(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
     let mut add = |v: Vec<f32>| clips.add(Clip { samples: v.into() });
     let volleys = (0..4u64).map(|k| add(volley(11 + k))).collect();
     let cannons = (0..3u64).map(|k| add(cannon(31 + k))).collect();
-    let sounds = Sounds { volleys, cannons, drums: add(drums()), day: add(field(true)), night: add(field(false)) };
+    let sounds = Sounds { page: add(page(71)), volleys, cannons, drums: add(drums()), day: add(field(true)), night: add(field(false)) };
     commands.insert_resource(sounds);
 }
 
@@ -396,6 +419,7 @@ mod tests {
             ("cannon", cannon(3), 2.4),
             ("drums", drums(), 2.0),
             ("field", field(true), 8.0),
+            ("page", page(3), 0.5),
         ] {
             assert_eq!(v.len(), secs(len), "{name} length");
             assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{name} in range");
@@ -413,7 +437,7 @@ mod tests {
     fn dump_clips_when_asked() {
         let Ok(dir) = std::env::var("RIDGELINE_DUMP_SOUNDS") else { return };
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, v) in [("volley", volley(11)), ("cannon", cannon(31)), ("drums", drums()), ("field_day", field(true))] {
+        for (name, v) in [("volley", volley(11)), ("cannon", cannon(31)), ("drums", drums()), ("field_day", field(true)), ("page", page(71))] {
             let mut b = Vec::new();
             let data = (v.len() * 2) as u32;
             b.extend_from_slice(b"RIFF");

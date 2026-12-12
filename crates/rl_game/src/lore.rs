@@ -52,6 +52,17 @@ impl Chapter {
 }
 
 /// The entry for `key`, if there is one.
+/// The article for a unit as it stands: a rout, else the foot by its
+/// formation, the horse and the guns by their arm.
+pub fn unit_key(b: &rl_sim::Battalion) -> &'static str {
+    match (b.morale, b.kind) {
+        (rl_sim::Morale::Routing, _) => "rout",
+        (_, rl_sim::Arm::Infantry) => b.formation.name(),
+        (_, rl_sim::Arm::Cavalry) => "horse",
+        (_, rl_sim::Arm::Artillery) => "guns",
+    }
+}
+
 pub fn entry(key: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.key == key)
 }
@@ -364,6 +375,22 @@ pub static ENTRIES: &[Entry] = &[
         "The corps' wagons: bread, cartridges and shoes on the move.",
         "A corps' train follows it and feeds units near it like a depot. Trains are slow and can be taken by the enemy.",
         "Wagons, carts and camp followers could outnumber the fighting men on the road."
+    ),
+    e!(
+        "forced",
+        Campaign,
+        "Forced Marches",
+        "Half as fast again on the road, at a price in stragglers.",
+        "A regiment on a forced march goes half as fast again, but two in a hundred fall out each hour and the rest arrive tired.",
+        "\"The Emperor makes war with our legs\", said his soldiers: Ulm in 1805 was won by marching before a shot was fired."
+    ),
+    e!(
+        "coats",
+        Campaign,
+        "Coats and Facings",
+        "The colour of a regiment's coat.",
+        "A coat's colour changes how far off the regiment is seen and how quickly it rallies: bright coats are seen sooner, but men take heart under their own colours.",
+        "French blue, British red and Austrian white were badges of the nation; dyes ran short in long wars, and coats faded to every shade of brown."
     ),
     e!(
         "town",

@@ -416,6 +416,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>, view: Res<TreeView>) {
                                 cv.spawn((
                                     DocCard(ix),
                                     Hoverable,
+                                    super::Lore("doctrine"),
                                     Node {
                                         position_type: PositionType::Absolute,
                                         left: px(at.x),

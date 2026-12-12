@@ -23,7 +23,7 @@ use rl_core::{Fx, V2};
 use rl_sim::{Battalion, Morale, Sim};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(AppState::Battle), setup).add_systems(Update, update.in_set(GameSet::Present));
+    app.init_resource::<HoveredLore>().add_systems(OnEnter(AppState::Battle), setup).add_systems(Update, update.in_set(GameSet::Present));
 }
 
 #[derive(Component)]
@@ -75,7 +75,14 @@ pub struct TipText {
     pub game: String,
     pub period: String,
     pub hint: String,
+    /// The handbook article the tip is drawn from, if any.
+    pub key: Option<&'static str>,
 }
+
+/// The handbook article of what the tooltip is showing (HUD or field), so
+/// F1 can open the book there.
+#[derive(Resource, Default)]
+pub struct HoveredLore(pub Option<&'static str>);
 
 impl TipText {
     /// From a HUD tip (its first line, if short, is the title) and a lore key.
@@ -105,7 +112,8 @@ impl TipText {
     }
 
     /// Open out with the entry's mechanics, numbers and period note.
-    fn lore(&mut self, e: &lore::Entry, sim: &Sim, expanded: bool) {
+    fn lore(&mut self, e: &'static lore::Entry, sim: &Sim, expanded: bool) {
+        self.key = Some(e.key);
         if expanded {
             self.game = e.game.into();
             if let Some(n) = lore::live(e.key, sim, PLAYER) {
@@ -137,7 +145,7 @@ fn ours(sim: &Sim, b: &Battalion, expanded: bool) -> TipText {
     if sim.campaign.is_some() {
         t.body += if b.supplied { "\nIn supply" } else { "\nOut of supply: eating from the packs, then foraging" };
     }
-    let key = if b.morale == Morale::Routing { "rout" } else { b.formation.name() };
+    let key = lore::unit_key(b);
     if let Some(e) = lore::entry(key) {
         t.lore(e, sim, expanded);
     }
@@ -163,7 +171,7 @@ fn theirs(sim: &Sim, b: &Battalion, expanded: bool) -> TipText {
     if reach > 0.0 {
         t.body += &format!("\nIts fire reaches about {reach:.0} m (the red arc)");
     }
-    let key = if b.morale == Morale::Routing { "rout" } else { b.formation.name() };
+    let key = lore::unit_key(b);
     if let Some(e) = lore::entry(key) {
         t.lore(e, sim, expanded);
     }
@@ -258,6 +266,7 @@ fn update(
     mut tooltip: Query<(&mut Node, &ComputedNode), With<Tooltip>>,
     mut parts: Query<(&Part, &mut Text, &mut Node), Without<Tooltip>>,
     mut rest: Local<(Option<u64>, f32)>,
+    mut hovered: ResMut<HoveredLore>,
 ) {
     let Ok((mut node, computed)) = tooltip.single_mut() else {
         return;
@@ -326,6 +335,10 @@ fn update(
         }
     };
     show(&mut node, tip.is_some());
+    let key = tip.as_ref().and_then(|t| t.key);
+    if hovered.0 != key {
+        hovered.0 = key;
+    }
     let Some(tip) = tip else { return };
     // Opened out, the tip has a fixed measure, so long paragraphs wrap
     // inside the paper instead of spilling below it.

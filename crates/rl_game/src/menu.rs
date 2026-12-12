@@ -145,6 +145,8 @@ enum Act {
     Begin,
     Load(usize),
     Scroll(i32),
+    /// Open the handbook.
+    Handbook,
 }
 
 #[derive(Component)]
@@ -371,6 +373,15 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
     button_with(
         p,
         &f.title,
+        "The Handbook",
+        24.0,
+        PaperButton::default(),
+        col.clone(),
+        Act::Handbook,
+    );
+    button_with(
+        p,
+        &f.title,
         "Quit",
         24.0,
         PaperButton::default(),
@@ -384,7 +395,7 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
     p.spawn(rule());
     p.spawn(label(
         &f.body,
-        "In the field: F1 shows the keys, Esc opens this book of orders again (save, load, quit). On campaign, C opens the map and N the army.",
+        "F1 opens the handbook anywhere: the arms, drill and manner of war in 1809, the staff maps, and the keys. In the field, Esc opens this book of orders again (save, load, quit). On campaign, C opens the map and N the army.",
         14.0,
         INK_SOFT,
     ));
@@ -704,6 +715,7 @@ fn on_click(
     mut launch: ResMut<Launch>,
     mut next: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
+    mut screen: ResMut<crate::hud::screens::Screen>,
 ) {
     let Ok((&act, state)) = acts.get(click.entity) else {
         return;
@@ -737,6 +749,7 @@ fn on_click(
             m.scroll = (m.scroll as i64 + d as i64 * LOAD_ROWS as i64)
                 .clamp(0, m.saves.len().saturating_sub(1) as i64) as usize
         }
+        Act::Handbook => *screen = crate::hud::screens::Screen::Handbook,
         Act::Quit => {
             exit.write(AppExit::Success);
         }
