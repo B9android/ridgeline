@@ -69,6 +69,7 @@ fn dusk_moves_with_the_season() {
 /// S2: a duel is fought to a decision; a lull does not end it while the
 /// armies are in contact.
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
 fn a_doctrine_duel_reaches_a_verdict() {
     let w = world();
     let mut sim = scenario::doctrine_duel(w, 2, [rl_sim::campaign::Path::Fire, rl_sim::campaign::Path::Guns]);
