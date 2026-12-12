@@ -136,6 +136,7 @@ pub fn encode(c: &Command) -> String {
         Command::ForcedMarch { bn, on } => format!("forced {bn} {}", on as u8),
         Command::IssueBread { bn } => format!("bread {bn}"),
         Command::CutFollowers { side: s, train } => format!("cutfollowers {} {train}", side(s)),
+        Command::SetFire { bn, mode } => format!("fire {bn} {}", mode as u8),
         Command::Answer { side: s, task, reply } => match reply {
             Reply::Accept => format!("answer {} {task} accept", side(s)),
             Reply::Decline => format!("answer {} {task} decline", side(s)),
@@ -254,6 +255,11 @@ pub fn decode(t: &[&str]) -> Result<Command, ParseError> {
             Command::Dress { bn, coat, facings, headgear }
         }
         "forced" => Command::ForcedMarch { bn: k.n()?, on: k.n::<u8>()? != 0 },
+        "fire" => {
+            let bn = k.n()?;
+            let mode = crate::FireMode::from_u8(k.n()?).ok_or(ParseError("bad fire mode".into()))?;
+            Command::SetFire { bn, mode }
+        }
         "bread" => Command::IssueBread { bn: k.n()? },
         "cutfollowers" => Command::CutFollowers { side: k.side()?, train: k.n()? },
         "answer" => {
@@ -302,6 +308,7 @@ mod tests {
                 headgear: crate::custom::Headgear::Bearskin,
             },
             Command::ForcedMarch { bn: 3, on: true },
+            Command::SetFire { bn: 4, mode: crate::FireMode::ByRank },
             Command::IssueBread { bn: 5 },
             Command::CutFollowers { side: Side::Allied, train: 1 },
             Command::Answer { side: Side::French, task: 3, reply: Reply::Accept },

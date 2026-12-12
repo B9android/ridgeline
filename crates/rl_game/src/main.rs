@@ -6,7 +6,7 @@
 //!
 //! Controls: WASD/arrows pan | Q/E rotate | R/F tilt | wheel zoom |
 //! left-click select (Shift adds, Tab all) | right-click march the selection
-//! (or all foot) | 1/2/3 line/column/square |
+//! (or all foot) | 1/2/3 line/column/square | V fire at will, by volley, by rank |
 //! B cycle blueprints, left-click place (nearest French battalion digs it) |
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
 //! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
@@ -16,6 +16,8 @@
 //! Y school of war (doctrine trees) | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).
 //!
+//! `--version` prints the build's version and git commit (also shown in the
+//! bottom-left corner of the window and in its title).
 //! `--screenshot out.png [--frames N]` renders N battle frames, saves, exits.
 //! `--weather rain` (clear, cloudy, overcast, rain, storm, snow, fog, or
 //! changing) sets the sky; `--look x,y` centres the view on a world point.
@@ -31,6 +33,7 @@ mod clouds;
 mod command;
 mod command_ui;
 mod effects;
+mod fire;
 mod hud;
 mod input;
 mod landmarks;
@@ -43,7 +46,9 @@ mod sim_bridge;
 mod sky;
 mod terrain;
 mod towns;
+mod townsfolk;
 mod units;
+mod version;
 mod water;
 mod weather;
 mod works;
@@ -113,6 +118,10 @@ pub struct Launch {
     pub corps: u32,
     /// M10: open a sheet at the start (`--sheet army|map|doctrine[:id]`), for screenshots.
     pub sheet: Option<String>,
+    /// M14: open the first letter waiting (`--letter`), for screenshots.
+    pub letter: bool,
+    /// `--letter-patron`: the first letter from a townsperson instead.
+    pub letter_patron: bool,
     /// M7: fight the order of battle in this file (`--oob file`).
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
@@ -161,6 +170,8 @@ impl Launch {
             divisions: get("--divisions").and_then(|s| s.parse().ok()).unwrap_or(2),
             corps: get("--corps").and_then(|s| s.parse().ok()).unwrap_or(1),
             sheet: get("--sheet"),
+            letter: args.iter().any(|a| a == "--letter" || a == "--letter-patron"),
+            letter_patron: args.iter().any(|a| a == "--letter-patron"),
             oob: get("--oob"),
             replay: get("--replay"),
             style: get("--style"),
@@ -211,19 +222,25 @@ impl Plugin for RidgelinePlugin {
                 hud::HudPlugin,
                 capture::CapturePlugin,
                 effects::EffectsPlugin,
+                fire::FirePlugin,
                 bands::BandsPlugin,
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, townsfolk::TownsfolkPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)
-            .add_plugins(art_style::ArtStylePlugin);
+            .add_plugins(art_style::ArtStylePlugin)
+            .add_plugins(version::VersionPlugin);
     }
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("Ridgeline {}", version::version_string());
+        return;
+    }
     App::new()
         .insert_resource(Launch::from_args())
         .insert_resource(ClearColor(Color::BLACK))
