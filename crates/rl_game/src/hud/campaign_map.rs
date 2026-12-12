@@ -217,8 +217,22 @@ fn sync(
                     if !built.is_empty() {
                         tip += &format!("\nBuilt: {}", built.join(", "));
                     }
-                    if let Some((side, h)) = t.siege {
-                        tip += &format!("\nUnder siege by the {} ({h} h)", side_name(side));
+                    // Why it is or is not falling, in the siege's own terms.
+                    match s.sim.town_state(i as u32) {
+                        Some(rl_sim::territory::TownState::Quiet) | None => {}
+                        Some(st) => tip += &format!("\n{}", st.describe(side_name)),
+                    }
+                    if t.owner != Some(PLAYER) {
+                        tip += &format!(
+                            "\nTo take it: more foot or guns than its garrison, alone within {} m, for {} h",
+                            rl_sim::campaign::HOLD_M,
+                            t.capture_hours()
+                        );
+                    }
+                    if let Some(k) = c.province_of(i as u32) {
+                        let p = &c.provinces[k];
+                        let seat = if p.seat as usize == i { "Seat of " } else { "In " };
+                        tip += &format!("\n{seat}{} ({})", p.name, province_holder(p.owner));
                     }
                     if t.owner == Some(PLAYER) {
                         tip += "\nClick for its works and recruiting";
@@ -262,6 +276,46 @@ fn sync(
                                 offset: Vec2::new(0.0, 0.0),
                                 color: ink_color(ink::PAPER).with_alpha(0.9),
                             },
+                            Pickable::IGNORE,
+                        ));
+                    });
+                }
+                // Provinces: each name at its centre, in its holder's ink.
+                for p in &c.provinces {
+                    let (lx, ly) = pct(p.centre.0 as f32, p.centre.1 as f32);
+                    let ink = p.owner.map_or(ink_color(ink::INK).with_alpha(0.75), |o| side_color(o).with_alpha(0.95));
+                    let (needs_seat, more) = p.wanting(&c.towns, PLAYER);
+                    let tip = format!(
+                        "{}\n{} · {} towns\nHeld by whoever holds its seat, {}, and half its towns.{}",
+                        p.name,
+                        province_holder(p.owner),
+                        p.towns.len(),
+                        c.towns[p.seat as usize].name,
+                        if p.owner == Some(PLAYER) {
+                            format!("\nIts towns yield us {}% more coin.", rl_sim::territory::PROVINCE_MONEY_PCT)
+                        } else if needs_seat {
+                            format!("\nWe need its seat{}.", if more > 0 { format!(" and {more} more") } else { String::new() })
+                        } else {
+                            format!("\nWe need {more} more of its towns.")
+                        }
+                    );
+                    m.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: percent(lx - 6.0),
+                            top: percent(ly + 3.0),
+                            width: percent(12.0),
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        Tip(tip),
+                    ))
+                    .with_children(|l| {
+                        l.spawn((
+                            Text::new(p.name.to_uppercase()),
+                            TextFont { style: bevy::text::FontStyle::Italic, ..font(&f.body, 13.0 * scale.clamp(0.9, 1.2)) },
+                            TextColor(ink),
+                            TextLayout::justify(Justify::Center),
                             Pickable::IGNORE,
                         ));
                     });
@@ -522,7 +576,12 @@ fn situation(
                 n => format!("{n} units reported, about {} men", thousands(seen)),
             }
         };
-        out += &format!("{who}: {} towns held. {shown}.\n", c.towns_held(side));
+        let (towns, provinces) = (c.towns_held(side), c.provinces_held(side));
+        out += &format!(
+            "{who}: {towns} town{} and {provinces} province{} held. {shown}.\n",
+            if towns == 1 { "" } else { "s" },
+            if provinces == 1 { "" } else { "s" }
+        );
     }
     if let Some(pol) = c.politics.as_ref() {
         let ours = pol.gov(PLAYER);
@@ -716,4 +775,9 @@ fn on_click(
     let w = s.sim.world.size_m() as f32;
     hp.fly_to = Some(Vec2::new(x.clamp(0.0, w), y.clamp(0.0, w)));
     *screen = Screen::None;
+}
+
+/// Who holds a province, in words.
+fn province_holder(owner: Option<Side>) -> String {
+    owner.map_or("held by nobody".to_string(), |s| format!("held by the {}", side_name(s)))
 }

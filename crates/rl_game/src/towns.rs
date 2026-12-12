@@ -3,11 +3,15 @@
 //! depot (brown), barracks (grey), academy (white); a building going up shows
 //! as a low frame. Banners grow with the camera distance so the war's map
 //! stays readable from high up.
+//!
+//! A town under siege shows a bar under its banner in the besiegers'
+//! colours, filling as the hours of the siege run (`territory::TownState`).
 
 use crate::{AppState, GameSet, Origin, camera::CamRig, sim_bridge::SimRes, to3};
 use bevy::prelude::*;
 use rl_sim::Side;
 use rl_sim::campaign::Building;
+use rl_sim::territory::TownState;
 
 pub struct TownsPlugin;
 
@@ -26,6 +30,10 @@ struct Pole(usize);
 
 #[derive(Component)]
 struct BuildingMark(usize, Building);
+
+/// The siege bar under the banner: as long as the siege is done.
+#[derive(Component)]
+struct SiegeBar(usize);
 
 /// A flat diamond on the ground in the holder's colours: what reads from
 /// straight above.
@@ -48,6 +56,7 @@ fn setup(mut commands: Commands, s: Res<SimRes>, mut meshes: ResMut<Assets<Mesh>
         commands.spawn((Pole(i), Mesh3d(cube.clone()), MeshMaterial3d(wood.clone()), Transform::default()));
         commands.spawn((Banner(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default()));
         commands.spawn((Plate(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default(), Visibility::default()));
+        commands.spawn((SiegeBar(i), Mesh3d(cube.clone()), MeshMaterial3d(owner[2].clone()), Transform::default(), Visibility::Hidden));
         for b in Building::ALL {
             commands.spawn((BuildingMark(i, b), Mesh3d(cube.clone()), MeshMaterial3d(marks[b as usize].clone()), Transform::default(), Visibility::Hidden));
         }
@@ -60,10 +69,14 @@ fn sync_towns(
     origin: Res<Origin>,
     rig: Res<CamRig>,
     colours: Option<Res<Colours>>,
-    mut banners: Query<(&Banner, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), (Without<Pole>, Without<BuildingMark>, Without<Plate>)>,
-    mut poles: Query<(&Pole, &mut Transform), (Without<Banner>, Without<BuildingMark>, Without<Plate>)>,
-    mut marks: Query<(&BuildingMark, &mut Transform, &mut Visibility), (Without<Banner>, Without<Pole>, Without<Plate>)>,
-    mut plates: Query<(&Plate, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (Without<Banner>, Without<Pole>, Without<BuildingMark>)>,
+    mut banners: Query<(&Banner, &mut Transform, &mut MeshMaterial3d<StandardMaterial>), (Without<Pole>, Without<BuildingMark>, Without<Plate>, Without<SiegeBar>)>,
+    mut poles: Query<(&Pole, &mut Transform), (Without<Banner>, Without<BuildingMark>, Without<Plate>, Without<SiegeBar>)>,
+    mut marks: Query<(&BuildingMark, &mut Transform, &mut Visibility), (Without<Banner>, Without<Pole>, Without<Plate>, Without<SiegeBar>)>,
+    mut plates: Query<(&Plate, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (Without<Banner>, Without<Pole>, Without<BuildingMark>, Without<SiegeBar>)>,
+    mut bars: Query<
+        (&SiegeBar, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility),
+        (Without<Banner>, Without<Pole>, Without<BuildingMark>, Without<Plate>),
+    >,
 ) {
     let (Some(c), Some(colours)) = (&s.sim.campaign, colours) else { return };
     let w = &s.sim.world;
@@ -114,6 +127,28 @@ fn sync_towns(
             translation: to3(&origin, x, y, h + 1.0 * grow),
             rotation: Quat::from_rotation_y(std::f32::consts::FRAC_PI_4),
             scale: Vec3::new(size, 1.0 * grow, size),
+        });
+    }
+    // The siege: a bar under the banner, filling hour by hour (a sliver
+    // while the besiegers have only just closed in).
+    for (b, mut tr, mut mat, mut vis) in &mut bars {
+        let Some(TownState::Siege { by, hours, of }) = s.sim.town_state(b.0 as u32) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        vis.set_if_neq(Visibility::Inherited);
+        let want = &colours.owner[by.idx()];
+        if mat.0 != *want {
+            mat.0 = want.clone();
+        }
+        let (x, y, h) = base(b.0);
+        let full = 9.0 * grow;
+        let done = (hours as f32 / of.max(1) as f32).clamp(0.08, 1.0);
+        let fh = 2.4 * grow;
+        tr.set_if_neq(Transform {
+            translation: to3(&origin, x + full * done / 2.0, y, h + 16.0 * grow - 6.0 * grow - fh),
+            scale: Vec3::new(full * done, fh, 0.5 * grow),
+            ..default()
         });
     }
     for (m, mut tr, mut vis) in &mut marks {
