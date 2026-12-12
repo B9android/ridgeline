@@ -27,6 +27,7 @@ mod art_style;
 mod bands;
 mod camera;
 mod capture;
+mod clouds;
 mod command;
 mod command_ui;
 mod effects;
@@ -209,7 +210,7 @@ impl Plugin for RidgelinePlugin {
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)

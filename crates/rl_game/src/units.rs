@@ -24,6 +24,11 @@ pub struct Gait {
     /// x: leg swing (radians), y: bob (m).
     #[uniform(100)]
     pub gait: Vec4,
+    /// graphics: cloud shadows (see `clouds::SkyState::uniforms`).
+    #[uniform(101)]
+    pub sky: Vec4,
+    #[uniform(102)]
+    pub sun: Vec4,
 }
 
 impl MaterialExtension for Gait {
@@ -133,7 +138,7 @@ fn setup(
     };
     commands.insert_resource(FigureKit {
         enamel: materials.add(base.clone()),
-        marching: fig_materials.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0) } }),
+        marching: fig_materials.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0), ..default() } }),
         foot: [
             meshes.add(meshes::soldier(&meshes::Uniform::french_line())),
             meshes.add(meshes::soldier(&meshes::Uniform::british_line())),

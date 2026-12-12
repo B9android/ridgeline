@@ -222,7 +222,7 @@ struct CmdKit {
 
 fn setup(mut commands: Commands, mut mats: ResMut<Assets<FigureMaterial>>) {
     let base = StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.38, reflectance: 0.55, double_sided: true, cull_mode: None, ..default() };
-    commands.insert_resource(CmdKit { figure: mats.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0) } }), meshes: Vec::new() });
+    commands.insert_resource(CmdKit { figure: mats.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0), ..default() } }), meshes: Vec::new() });
     commands.insert_resource(Parties::default());
 }
 
