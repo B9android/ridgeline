@@ -300,9 +300,11 @@ impl Sim {
 
     /// Give an officer a new intent. His staff need time before orders flow.
     pub(crate) fn set_intent(&mut self, officer: u32, intent: Intent) {
+        // M11: a chief of staff shortens the turnaround.
+        let pct = self.rules(self.officers[officer as usize].side).staff_pct;
         let o = &mut self.officers[officer as usize];
         o.intent = Some(intent);
-        o.next_think = self.tick + (o.staff_s * TICKS_PER_SEC) as u64;
+        o.next_think = self.tick + (o.staff_s * pct / 100 * TICKS_PER_SEC) as u64;
     }
 
     fn send_once(&mut self, o: usize, k: usize, d: Directive) {

@@ -19,13 +19,46 @@ struct FigureParams {
 @group(0) @binding(1) var<uniform> globals: Globals;
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> figure: FigureParams;
 
-fn gait(p_in: vec3<f32>, tag: u32) -> vec3<f32> {
+// graphics: the pose of one figure this frame. Shared word for word with
+// `figure.wesl` / `figure_prepass.wesl` so shadows and depth match.
+//   bit 16 moving: legs swing, body bobs
+//   bit 17 quadruped: diagonal leg pairs, faster gait; at rest the head
+//          dips and the tail swishes
+//   bit 18 at ease: men out of the fight shift their weight and look about
+//   bit 19 beating: a drummer's sticks and forearms beat the drum
+//   bit 20 flag: the colour's cloth ripples
+//   bit 21 still: the fallen, and anything else that must not stir
+fn fidget(t: f32, seed: f32, rate: f32) -> f32 {
+    // Mostly still, now and then a slow movement and back.
+    let w = sin(t * rate + seed * 2.7) * 0.5 + 0.5;
+    let k = clamp((w - 0.62) / 0.3, 0.0, 1.0);
+    return k * k * (3.0 - 2.0 * k);
+}
+
+fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
     var p = p_in;
+    if (tag & 0x200000u) != 0u {
+        return p;
+    }
+    let seed = f32(tag & 0xffffu);
     let moving = (tag & 0x10000u) != 0u;
     let quad = (tag & 0x20000u) != 0u;
+    let ease = (tag & 0x40000u) != 0u;
+    let beat = (tag & 0x80000u) != 0u;
+    if (tag & 0x100000u) != 0u {
+        if p.y > 2.05 && p.x > 0.02 {
+            p.z = p.z + sin(p.x * 3.2 - t * 3.6 + seed) * 0.11 * p.x + sin(p.x * 7.0 - t * 6.1) * 0.02 * p.x;
+            p.y = p.y - p.x * p.x * 0.03 * (1.0 + sin(t * 0.9 + seed));
+        }
+        return p;
+    }
+    if beat && p.z < -0.18 && p.y > 1.02 {
+        let side = select(0.0, 1.6, p.x > 0.0);
+        p.y = p.y + max(sin(t * 10.0 + side), 0.0) * 0.07;
+    }
     if moving {
         let rate = select(7.0, 11.0, quad);
-        let ph = globals.time * rate + f32(tag & 0xffffu) * 0.37;
+        let ph = t * rate + seed * 0.37;
         let hip = select(0.77, 0.84, quad);
         if p.y < hip {
             var side = select(-1.0, 1.0, p.x > 0.0);
@@ -42,7 +75,39 @@ fn gait(p_in: vec3<f32>, tag: u32) -> vec3<f32> {
             p = vec3(p.x, hip + dy * c - dz * s, pivot_z + dy * s + dz * c);
         }
         p.y = p.y + abs(sin(ph)) * figure.gait.y;
+        return p;
     }
+    if quad {
+        // A horse at rest drops its head to crop and tosses it, and swishes.
+        if p.z < -0.55 && p.y > 1.2 {
+            let a = 0.45 * fidget(t, seed, 0.17) - 0.06 * fidget(t, seed + 3.0, 0.53);
+            let c = cos(a);
+            let s = sin(a);
+            let dy = p.y - 1.25;
+            let dz = p.z + 0.6;
+            p = vec3(p.x, 1.25 + dy * c + dz * s, -0.6 - dy * s + dz * c);
+        }
+        if p.z > 0.86 && p.y < 1.42 {
+            p.x = p.x + sin(t * 2.3 + seed) * 0.09 * (1.42 - p.y) * (0.3 + fidget(t, seed, 0.4));
+        }
+        return p;
+    }
+    // On foot and standing: a slow breath and sway for everyone; men at ease
+    // shift their weight from foot to foot and turn their heads.
+    let calm = select(0.4, 1.0, ease);
+    if p.y > 1.36 && abs(p.x) < 0.23 {
+        let look = (fidget(t, seed, 0.13) - fidget(t, seed + 5.0, 0.11)) * 0.6 * calm + sin(t * 0.3 + seed) * 0.05;
+        let c = cos(look);
+        let s = sin(look);
+        p = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
+    }
+    if p.y > 0.9 {
+        p.y = p.y + sin(t * 1.6 + seed * 0.9) * 0.006;
+    }
+    let lean = sin(t * 0.55 + seed * 1.3) * 0.012 + (fidget(t, seed + 1.0, 0.09) - fidget(t, seed + 7.0, 0.07)) * 0.05 * calm;
+    let lc = cos(lean);
+    let ls = sin(lean);
+    p = vec3(p.x * lc - p.y * ls, p.x * ls + p.y * lc, p.z);
     return p;
 }
 
@@ -51,7 +116,7 @@ fn vertex(vin: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let v = decompress_vertex(vin, vin.instance_index);
     let tag = mesh_functions::get_tag(vin.instance_index);
-    let p = gait(v.position, tag);
+    let p = pose(v.position, tag, globals.time);
     let world_from_local = mesh_functions::get_world_from_local(vin.instance_index);
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(p, 1.0));
     out.position = position_world_to_clip(out.world_position.xyz);

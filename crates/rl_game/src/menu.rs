@@ -422,6 +422,14 @@ fn path_words(p: Path) -> (&'static str, &'static str) {
             "Guns",
             "The grand battery: grind them down with guns, then hold the ground.",
         ),
+        Path::Light => (
+            "Light",
+            "Skirmish screens and rifles: bleed them from beyond musket range.",
+        ),
+        Path::Horse => (
+            "Horse",
+            "Cuirassiers, lancers and horse guns: ride them down.",
+        ),
     }
 }
 

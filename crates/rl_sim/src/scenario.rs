@@ -695,9 +695,13 @@ pub struct PathStats {
     /// Enemy battalions it broke by shock, and by fire and threat.
     pub routs_shock: u32,
     pub routs_fire: u32,
+    /// M11: enemy men its skirmishers struck beyond musket range, and enemy
+    /// battalions its horse broke.
+    pub screen_hits: u32,
+    pub routs_horse: u32,
     /// Wins against each other path.
-    pub beat: [u32; 3],
-    pub met: [u32; 3],
+    pub beat: [u32; 5],
+    pub met: [u32; 5],
 }
 
 impl PathStats {
@@ -710,14 +714,33 @@ impl PathStats {
     pub fn shock_share(&self) -> f64 {
         self.routs_shock as f64 / (self.routs_shock + self.routs_fire).max(1) as f64
     }
+    /// M11: share of its men's hits made by skirmishers out beyond musket range.
+    pub fn screen_share(&self) -> f64 {
+        self.screen_hits as f64 / self.musket.max(1) as f64
+    }
+    /// M11: enemy battalions its horse broke, per duel.
+    pub fn horse_per_game(&self) -> f64 {
+        self.routs_horse as f64 / self.games.max(1) as f64
+    }
+    /// Share of decided duels won.
+    pub fn win_share(&self) -> f64 {
+        self.won as f64 / (self.won + self.lost).max(1) as f64
+    }
 }
 
 /// Every path against every other, `seeds` duels a pairing, sides
 /// alternating with the seed. Runs on all cores; the result does not depend
 /// on how the work is split.
-pub fn path_round_robin(world: Arc<World>, seeds: u64, max_s: i64) -> [PathStats; 3] {
+/// Indexed by `Path as usize`; the M6 three only.
+pub fn path_round_robin(world: Arc<World>, seeds: u64, max_s: i64) -> [PathStats; 5] {
+    path_round_robin_of(world, &crate::campaign::Path::CLASSIC, seeds, max_s)
+}
+
+/// M11: every path of `paths` against every other.
+pub fn path_round_robin_of(world: Arc<World>, paths: &[crate::campaign::Path], seeds: u64, max_s: i64) -> [PathStats; 5] {
     use crate::campaign::Path;
-    let pairs = [(Path::Fire, Path::Shock), (Path::Fire, Path::Guns), (Path::Shock, Path::Guns)];
+    let pairs: Vec<(Path, Path)> =
+        paths.iter().enumerate().flat_map(|(i, &a)| paths[i + 1..].iter().map(move |&b| (a, b))).collect();
     let jobs: Vec<(Path, Path, u64)> = pairs.iter().flat_map(|&(a, b)| (0..seeds).map(move |s| (a, b, s))).collect();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len().max(1));
     let results: Vec<(Path, Path, u64, Option<Side>, crate::Tally)> = std::thread::scope(|sc| {
@@ -741,7 +764,7 @@ pub fn path_round_robin(world: Arc<World>, seeds: u64, max_s: i64) -> [PathStats
             .collect();
         handles.into_iter().flat_map(|h| h.join().expect("duel thread")).collect()
     });
-    let mut stats: [PathStats; 3] = Default::default();
+    let mut stats: [PathStats; 5] = Default::default();
     for (fr, al, _, w, t) in results {
         for (side, path, foe) in [(Side::French, fr, al), (Side::Allied, al, fr)] {
             let s = &mut stats[path as usize];
@@ -758,18 +781,20 @@ pub fn path_round_robin(world: Arc<World>, seeds: u64, max_s: i64) -> [PathStats
             s.guns += t.kills[i][crate::Arm::Artillery as usize];
             s.routs_shock += t.routs_shock[i];
             s.routs_fire += t.routs_fire[i];
+            s.screen_hits += t.screen_hits[i];
+            s.routs_horse += t.routs_horse[i];
         }
     }
     stats
 }
 
 /// (path a, path b, a's wins, b's wins, games) for each pairing.
-pub fn pairings(stats: &[PathStats; 3]) -> Vec<(&'static str, &'static str, u32, u32, u32)> {
+pub fn pairings(stats: &[PathStats; 5]) -> Vec<(&'static str, &'static str, u32, u32, u32)> {
     use crate::campaign::Path;
     let mut out = Vec::new();
     for a in Path::ALL {
         for b in Path::ALL {
-            if (a as usize) < (b as usize) {
+            if (a as usize) < (b as usize) && stats[a as usize].met[b as usize] > 0 {
                 let (sa, sb) = (&stats[a as usize], &stats[b as usize]);
                 out.push((a.name(), b.name(), sa.beat[b as usize], sb.beat[a as usize], sa.met[b as usize]));
             }

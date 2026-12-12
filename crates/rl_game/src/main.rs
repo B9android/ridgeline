@@ -11,6 +11,7 @@
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
 //! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
 //! Space pause | +/- time compression | T tilt-shift on/off.
+//! Art styles (optional shaders, low poly by default): Esc, Art style.
 //! Campaign (`--scenario campaign [--french P] [--allied P] [--play]`):
 //! Y doctrine menu | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).
@@ -22,9 +23,11 @@
 // Bevy systems take their dependencies as parameters; long lists are normal.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+mod art_style;
 mod bands;
 mod camera;
 mod capture;
+mod command;
 mod command_ui;
 mod effects;
 mod hud;
@@ -113,6 +116,10 @@ pub struct Launch {
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
     pub replay: Option<String>,
+    /// art: `--style <polished|diorama|watercolour|engraving|pixel|ligne>`.
+    pub style: Option<String>,
+    /// art: `--no-hud` hides the panels (style comparisons).
+    pub no_hud: bool,
 }
 
 impl Launch {
@@ -155,6 +162,8 @@ impl Launch {
             sheet: get("--sheet"),
             oob: get("--oob"),
             replay: get("--replay"),
+            style: get("--style"),
+            no_hud: args.iter().any(|a| a == "--no-hud"),
         }
     }
 }
@@ -205,10 +214,11 @@ impl Plugin for RidgelinePlugin {
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
-            .add_plugins(sound::SoundPlugin);
+            .add_plugins(sound::SoundPlugin)
+            .add_plugins(art_style::ArtStylePlugin);
     }
 }
 

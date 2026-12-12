@@ -466,26 +466,35 @@ fn paths(args: &[String]) {
     let minutes = arg(args, "--minutes", 12 * 60);
     let world = Arc::new(World::generate(params(args)));
     let t = Instant::now();
-    let stats = scenario::path_round_robin(world, seeds, minutes * 60);
+    // M11: `--paths fire,light,...` (default: all five).
+    let list: Vec<Path> = args
+        .windows(2)
+        .find(|w| w[0] == "--paths")
+        .map(|w| w[1].split(',').map(|p| Path::parse(p).unwrap_or_else(|| panic!("unknown path {p}"))).collect())
+        .unwrap_or_else(|| Path::ALL.to_vec());
+    let stats = scenario::path_round_robin_of(world, &list, seeds, minutes * 60);
     println!("{seeds} seeds per pairing, sides alternate, fought to a decision or dusk ({} s)", t.elapsed().as_secs());
     println!(
-        "{:<6} {:>6} {:>6} {:>6} | {:>9} {:>9} {:>11} {:>11} | per game: {:>7} {:>7} {:>6}",
-        "path", "games", "won", "lost", "musketry", "artillery", "shock routs", "fire routs", "musket", "guns", "shocks"
+        "{:<6} {:>6} {:>6} {:>6} {:>5} | {:>9} {:>9} {:>11} {:>11} {:>7} {:>7} | per game: {:>7} {:>7} {:>6}",
+        "path", "games", "won", "lost", "win%", "musketry", "artillery", "shock routs", "fire routs", "screen", "horse/g", "musket", "guns", "shocks"
     );
-    for p in Path::ALL {
+    for p in list.iter().copied() {
         let s = &stats[p as usize];
         let kills = (s.musket + s.guns).max(1) as f64;
         let routs = (s.routs_shock + s.routs_fire).max(1) as f64;
         println!(
-            "{:<6} {:>6} {:>6} {:>6} | {:>8.0}% {:>8.0}% {:>10.0}% {:>10.0}% |           {:>7.0} {:>7.0} {:>6.1}",
+            "{:<6} {:>6} {:>6} {:>6} {:>4.0}% | {:>8.0}% {:>8.0}% {:>10.0}% {:>10.0}% {:>6.0}% {:>7.2} |           {:>7.0} {:>7.0} {:>6.1}",
             p.name(),
             s.games,
             s.won,
             s.lost,
+            100.0 * s.win_share(),
             100.0 * s.musket as f64 / kills,
             100.0 * s.guns as f64 / kills,
             100.0 * s.routs_shock as f64 / routs,
             100.0 * s.routs_fire as f64 / routs,
+            100.0 * s.screen_share(),
+            s.horse_per_game(),
             s.musket as f64 / s.games.max(1) as f64,
             s.guns as f64 / s.games.max(1) as f64,
             s.routs_shock as f64 / s.games.max(1) as f64,
