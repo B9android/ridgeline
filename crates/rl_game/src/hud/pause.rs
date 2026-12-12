@@ -48,6 +48,8 @@ enum Act {
     Load(usize),
     Keys,
     Leave(Leave),
+    /// The size of the HUD papers.
+    Paper(usize),
 }
 
 /// The book's state while open.
@@ -73,6 +75,7 @@ fn sync(
     fonts: Res<HudFonts>,
     s: Res<SimRes>,
     mut book: ResMut<Book>,
+    paper_size: Res<super::PaperSize>,
 ) {
     let opening = sync_root(&mut commands, &screen, Screen::Pause, &roots);
     if *screen != Screen::Pause {
@@ -173,6 +176,9 @@ fn sync(
                         ..default()
                     },
                 ));
+                p.spawn(label(&f.title, "Size of the papers", 16.0, INK));
+                let names: Vec<&str> = super::PaperSize::CHOICES.iter().map(|c| c.0).collect();
+                super::widgets::choices(p, &f.body, &names, paper_size.0, 15.0, Act::Paper);
                 p.spawn(label(&f.title, "Load a saved game", 16.0, INK));
                 if book.saves.is_empty() {
                     p.spawn(label(&f.body, "No saves yet.", 14.0, INK_SOFT));
@@ -298,6 +304,7 @@ fn on_click(
     names: Res<Names>,
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
+    mut paper: ResMut<super::PaperSize>,
 ) {
     let Ok(&act) = acts.get(click.entity) else {
         return;
@@ -308,6 +315,11 @@ fn on_click(
     }
     match act {
         Act::Resume => *screen = Screen::None,
+        Act::Paper(i) => {
+            *paper = super::PaperSize(i);
+            paper.store();
+            book.redraw = true;
+        }
         Act::Keys => {
             *screen = Screen::None;
             help.0 = true;

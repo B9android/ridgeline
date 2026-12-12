@@ -30,8 +30,10 @@ mod effects;
 mod hud;
 mod input;
 mod landmarks;
+mod lore;
 mod menu;
 mod meshes;
+mod overlay;
 mod replay;
 mod sound;
 mod saves;
@@ -111,6 +113,8 @@ pub struct Launch {
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
     pub replay: Option<String>,
+    /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
+    pub overlay: Option<String>,
 }
 
 impl Launch {
@@ -150,6 +154,7 @@ impl Launch {
             sheet: get("--sheet"),
             oob: get("--oob"),
             replay: get("--replay"),
+            overlay: get("--overlay"),
         }
     }
 }
@@ -203,7 +208,8 @@ impl Plugin for RidgelinePlugin {
             .add_plugins((weather::WeatherPlugin, water::WaterPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
-            .add_plugins(sound::SoundPlugin);
+            .add_plugins(sound::SoundPlugin)
+            .add_plugins((overlay::OverlayPlugin, hud::ScalePlugin));
     }
 }
 

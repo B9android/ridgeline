@@ -1,13 +1,26 @@
 //! One tooltip that follows the cursor: the [`Tip`] of the HUD element under
 //! it (after a short pause), or, over the field, the unit or town there.
+//!
+//! It grows as the pointer rests. First a title and a line or two; rest a
+//! little longer on anything with a [`Lore`] entry (an order button, a gauge,
+//! the weather, a unit's formation, an overlay) and it opens out with how it
+//! works in the game, the numbers from the rules, and a note on the period.
 
-use super::{HudFonts, HudPointer, Tip, roster::unit_tip, set_text, show, theme::*};
-use crate::{AppState, GameSet, Origin, camera::cursor_ground, input::PLAYER, sim_bridge::SimRes};
+use super::{HudFonts, HudPointer, Lore, Tip, roster::unit_tip, set_text, show, theme::*, unit_at};
+use crate::{
+    AppState, GameSet, Origin,
+    camera::cursor_ground,
+    input::PLAYER,
+    lore,
+    overlay::{Kind, Overlays},
+    sim_bridge::SimRes,
+};
 use bevy::{
     picking::{hover::HoverMap, pointer::PointerId},
     prelude::*,
 };
-use rl_sim::{Morale, Sim};
+use rl_core::{Fx, V2};
+use rl_sim::{Battalion, Morale, Sim};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Battle), setup).add_systems(Update, update.in_set(GameSet::Present));
@@ -15,56 +28,154 @@ pub fn plugin(app: &mut App) {
 
 #[derive(Component)]
 struct Tooltip;
-#[derive(Component)]
-struct TooltipText;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Title,
+    Body,
+    Game,
+    Period,
+    Hint,
+}
 
 /// Seconds the pointer rests on a HUD element before its tip shows.
 const DELAY: f32 = 0.35;
+/// Seconds of rest before the tip opens out with the lore.
+const EXPAND: f32 = 1.2;
 
 fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
-    commands.spawn((
-        paper(Node {
-            position_type: PositionType::Absolute,
-            max_width: px(360),
-            padding: UiRect::axes(px(9), px(5)),
-            display: Display::None,
-            ..default()
-        }),
-        Tooltip,
-        GlobalZIndex(1000),
-        Pickable::IGNORE,
-        children![(label(&fonts.body, "", 14.0, INK), TooltipText, Pickable::IGNORE)],
-    ));
+    commands
+        .spawn((
+            paper(Node {
+                position_type: PositionType::Absolute,
+                max_width: px(380),
+                padding: UiRect::axes(px(10), px(6)),
+                flex_direction: FlexDirection::Column,
+                display: Display::None,
+                ..default()
+            }),
+            Tooltip,
+            GlobalZIndex(1000),
+            Pickable::IGNORE,
+        ))
+        .with_children(|t| {
+            t.spawn((label(&fonts.title, "", 15.0, INK), Part::Title, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 14.0, INK), Part::Body, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 13.0, INK), Part::Game, Node { margin: UiRect::top(px(5)), ..default() }, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 13.0, INK_SOFT), Part::Period, Node { margin: UiRect::top(px(4)), ..default() }, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 11.0, INK_FAINT), Part::Hint, Node { margin: UiRect::top(px(3)), ..default() }, Pickable::IGNORE));
+        });
 }
 
-/// What the field shows under the cursor: a unit (ours in full, the enemy
-/// as it looks from here), or a town.
-fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<String> {
-    let p = Vec2::new(x, y);
-    let unit = sim
-        .bns
-        .iter()
-        .filter(|b| b.alive > 0)
-        .map(|b| {
-            let reach = (b.slots.line_frontage().to_num::<f32>() / 2.0).max(30.0);
-            (b, Vec2::from(b.pos.to_f32()).distance(p), reach)
-        })
-        .filter(|&(_, d, reach)| d < reach)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(b, ..)| b);
-    if let Some(b) = unit {
-        if b.side == PLAYER {
-            return Some(unit_tip(sim, b));
+/// What the tooltip says. Empty parts are hidden.
+#[derive(Default, PartialEq)]
+pub struct TipText {
+    pub title: String,
+    pub body: String,
+    pub game: String,
+    pub period: String,
+    pub hint: String,
+}
+
+impl TipText {
+    /// From a HUD tip (its first line, if short, is the title) and a lore key.
+    fn from_hud(tip: Option<&str>, key: Option<&str>, sim: &Sim, expanded: bool) -> TipText {
+        let mut t = TipText::default();
+        let entry = key.and_then(lore::entry);
+        if let Some(tip) = tip.filter(|t| !t.is_empty()) {
+            let (first, rest) = tip.split_once('\n').unwrap_or((tip, ""));
+            if entry.is_none() && !rest.is_empty() && first.len() <= 48 {
+                t.title = first.into();
+                t.body = rest.into();
+            } else {
+                t.body = tip.into();
+            }
         }
-        let men = (b.alive + 25) / 50 * 50;
-        let state = if b.morale == Morale::Routing { ", running" } else { "" };
-        return Some(format!("{}\nThe enemy: about {men} {} in {}{state}", b.name, arm_name(b.kind).to_lowercase(), b.formation.name()));
+        if let Some(e) = entry {
+            t.title = e.title.into();
+            if t.body.is_empty() {
+                t.body = e.tip.into();
+            } else if !t.body.contains(e.tip) && !e.tip.is_empty() && !same_gist(&t.body, e.tip) {
+                t.body = format!("{}\n{}", t.body, e.tip);
+            }
+            t.lore(e, sim, expanded);
+        }
+        t
     }
+
+    /// Open out with the entry's mechanics, numbers and period note.
+    fn lore(&mut self, e: &lore::Entry, sim: &Sim, expanded: bool) {
+        if expanded {
+            self.game = e.game.into();
+            if let Some(n) = lore::live(e.key, sim, PLAYER) {
+                self.game = format!("{}\n{n}", self.game);
+            }
+            self.period = e.period.into();
+        } else {
+            self.hint = "Rest here to read more".into();
+        }
+    }
+}
+
+/// Two short texts that start the same way say the same thing.
+fn same_gist(a: &str, b: &str) -> bool {
+    let a: String = a.chars().take(16).collect::<String>().to_lowercase();
+    let b: String = b.chars().take(16).collect::<String>().to_lowercase();
+    a == b
+}
+
+/// Our unit, in full, with its formation's lore.
+fn ours(sim: &Sim, b: &Battalion, expanded: bool) -> TipText {
+    let all = unit_tip(sim, b);
+    let (title, body) = all.split_once('\n').unwrap_or((&all, ""));
+    let mut t = TipText { title: title.into(), body: body.into(), ..default() };
+    let ago_s = sim.tick.saturating_sub(b.last_fire_in) / rl_sim::TICKS_PER_SEC as u64;
+    if b.last_fire_in > 0 && ago_s < 15 {
+        t.body += "\nUnder fire";
+    }
+    if sim.campaign.is_some() {
+        t.body += if b.supplied { "\nIn supply" } else { "\nOut of supply: eating from the packs, then foraging" };
+    }
+    let key = if b.morale == Morale::Routing { "rout" } else { b.formation.name() };
+    if let Some(e) = lore::entry(key) {
+        t.lore(e, sim, expanded);
+    }
+    t
+}
+
+/// An enemy unit as it looks from here, and what we know of it.
+fn theirs(sim: &Sim, b: &Battalion, expanded: bool) -> TipText {
+    let men = (b.alive + 25) / 50 * 50;
+    let state = if b.morale == Morale::Routing { ", running" } else { "" };
+    let mut t = TipText {
+        title: b.name.clone(),
+        body: format!("The enemy: about {men} {} in {}{state}", arm_name(b.kind).to_lowercase(), b.formation.name()),
+        ..default()
+    };
+    if let Some(c) = sim.belief[PLAYER.idx()].iter().find(|c| c.bn == b.id) {
+        let mins = sim.tick.saturating_sub(c.seen) / (60 * rl_sim::TICKS_PER_SEC as u64);
+        t.body += &if mins == 0 { "\nReported to headquarters just now".to_string() } else { format!("\nLast reported to headquarters {mins} min ago") };
+    } else {
+        t.body += "\nNot yet reported to headquarters";
+    }
+    let (reach, _) = crate::overlay::reach(sim, b.side, b.kind);
+    if reach > 0.0 {
+        t.body += &format!("\nIts fire reaches about {reach:.0} m (the red arc)");
+    }
+    let key = if b.morale == Morale::Routing { "rout" } else { b.formation.name() };
+    if let Some(e) = lore::entry(key) {
+        t.lore(e, sim, expanded);
+    }
+    t
+}
+
+/// A town.
+fn town(sim: &Sim, p: Vec2, expanded: bool) -> Option<TipText> {
     let c = sim.campaign.as_ref()?;
     let t = c.towns.iter().find(|t| Vec2::from(t.pos.to_f32()).distance(p) < 160.0)?;
     let kind = ["Town", "Village", "Hamlet"][t.rank.min(2) as usize];
     let holder = t.owner.map_or("nobody".to_string(), |s| format!("the {}", side_name(s)));
-    let mut out = format!("{}\n{kind}, held by {holder}, garrison {}", t.name, t.garrison);
+    let mut out = format!("{kind}, held by {holder}, garrison {}", t.garrison);
     let built: Vec<&str> = rl_sim::campaign::Building::ALL.iter().filter(|b| t.has(**b)).map(|b| b.name()).collect();
     if !built.is_empty() {
         out += &format!("\nBuilt: {}", built.join(", "));
@@ -75,22 +186,74 @@ fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<String> {
     if let Some((side, h)) = t.siege {
         out += &format!("\nBesieged by the {} for {h} h", side_name(side));
     }
-    Some(out)
+    let mut tip = TipText { title: t.name.clone(), body: out, ..default() };
+    if let Some(e) = lore::entry(if t.siege.is_some() { "siege" } else { "town" }) {
+        tip.lore(e, sim, expanded);
+    }
+    Some(tip)
+}
+
+/// Bare ground, when the ground or supply map is shown: what it is like.
+fn ground(sim: &Sim, p: Vec2, shown: Option<Kind>, expanded: bool) -> Option<TipText> {
+    let key = match shown? {
+        Kind::Ground => "going",
+        Kind::Supply => "forage",
+        _ => return None,
+    };
+    let at = V2::new(Fx::from_num(p.x), Fx::from_num(p.y));
+    let w = &sim.world;
+    let g = w.ground_at(at);
+    let mut name = g.name().to_string();
+    if let Some(c) = name.get_mut(0..1) {
+        c.make_ascii_uppercase();
+    }
+    let going = w.going_in(at, &sim.weather.conditions());
+    let mut t = TipText {
+        title: name,
+        body: format!(
+            "Going {going}% of open grass · cover {}% · forage {}% of a day's bread",
+            w.cover_percent(at),
+            w.forage_percent(at)
+        ),
+        ..default()
+    };
+    if let Some(e) = lore::entry(key) {
+        t.lore(e, sim, expanded);
+    }
+    Some(t)
+}
+
+/// What the field shows under the cursor, and an id for it (so resting on
+/// the same thing can open the tip out).
+fn field_tip(sim: &Sim, x: f32, y: f32, shown: Option<Kind>, expanded: bool) -> Option<(u64, TipText)> {
+    let p = Vec2::new(x, y);
+    if let Some(b) = unit_at(sim, x, y) {
+        let t = if b.side == PLAYER { ours(sim, b, expanded) } else { theirs(sim, b, expanded) };
+        return Some((b.id as u64, t));
+    }
+    if let Some(t) = town(sim, p, expanded) {
+        return Some((1 << 40, t));
+    }
+    // Bare ground: the same tip while the cursor stays within ~30 m.
+    let cell = ((x / 30.0) as i64 as u64 & 0xFFFFF) << 20 | ((y / 30.0) as i64 as u64 & 0xFFFFF);
+    ground(sim, p, shown, expanded).map(|t| (1 << 41 | cell, t))
 }
 
 fn update(
     hover: Res<HoverMap>,
-    tips: Query<&Tip>,
+    tips: Query<(Option<&Tip>, Option<&Lore>)>,
     parents: Query<&ChildOf>,
     hp: Res<HudPointer>,
+    ov: Res<Overlays>,
     s: Res<SimRes>,
     origin: Res<Origin>,
     time: Res<Time>,
+    ui_scale: Res<UiScale>,
     windows: Query<&Window>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut tooltip: Query<(&mut Node, &ComputedNode), With<Tooltip>>,
-    mut text: Query<&mut Text, With<TooltipText>>,
-    mut rest: Local<(Option<Entity>, f32)>,
+    mut parts: Query<(&Part, &mut Text, &mut Node), Without<Tooltip>>,
+    mut rest: Local<(Option<u64>, f32)>,
 ) {
     let Ok((mut node, computed)) = tooltip.single_mut() else {
         return;
@@ -100,43 +263,83 @@ fn update(
         show(&mut node, false);
         return;
     };
-    // The nearest tip up the tree from anything under the pointer.
+    // The nearest tip and lore up the tree from anything under the pointer.
     let hud = hover.get(&PointerId::Mouse).and_then(|hits| {
         hits.keys().find_map(|&e| {
+            let (mut tip, mut key, mut found) = (None, None, None);
             let mut at = Some(e);
+            let mut depth = 0;
             while let Some(x) = at {
-                if let Ok(t) = tips.get(x)
-                    && !t.0.is_empty()
-                {
-                    return Some((x, t.0.clone()));
+                if let Ok((t, l)) = tips.get(x) {
+                    if tip.is_none()
+                        && let Some(t) = t.filter(|t| !t.0.is_empty())
+                    {
+                        tip = Some(t.0.clone());
+                        found.get_or_insert(x);
+                    }
+                    if key.is_none()
+                        && let Some(l) = l
+                    {
+                        key = Some(l.0);
+                        found.get_or_insert(x);
+                    }
                 }
+                // Lore belongs to the element itself, not to a panel far up.
+                if found.is_some() && depth > 2 {
+                    break;
+                }
+                depth += 1;
                 at = parents.get(x).ok().map(|p| p.parent());
             }
-            None
+            found.map(|f| (f, tip, key))
         })
     });
     let now = time.elapsed_secs();
-    let tip = if let Some((e, t)) = hud {
-        if rest.0 != Some(e) {
-            *rest = (Some(e), now);
+    let rested = |rest: &mut (Option<u64>, f32), id: u64| {
+        if rest.0 != Some(id) {
+            *rest = (Some(id), now);
         }
-        (now - rest.1 >= DELAY).then_some(t)
-    } else {
+        now - rest.1
+    };
+    let tip = if let Some((e, tip, key)) = hud {
+        let r = rested(&mut rest, e.to_bits());
+        (r >= DELAY).then(|| TipText::from_hud(tip.as_deref(), key, &s.sim, r >= EXPAND))
+    } else if hp.over_ui || hp.targeting.is_some() {
         rest.0 = None;
-        if hp.over_ui || hp.targeting.is_some() {
-            None
-        } else {
-            cursor_ground(&windows, &cams, &s.sim.world, &origin).and_then(|(x, y)| field_tip(&s.sim, x, y))
+        None
+    } else {
+        let at = cursor_ground(&windows, &cams, &s.sim.world, &origin);
+        let shown = ov.shown();
+        match at.and_then(|(x, y)| field_tip(&s.sim, x, y, shown, false)) {
+            Some((id, t)) => {
+                let r = rested(&mut rest, id);
+                if r >= EXPAND { at.and_then(|(x, y)| field_tip(&s.sim, x, y, shown, true)).map(|(_, t)| t) } else { Some(t) }
+            }
+            None => {
+                rest.0 = None;
+                None
+            }
         }
     };
     show(&mut node, tip.is_some());
     let Some(tip) = tip else { return };
-    if let Ok(mut t) = text.single_mut() {
-        set_text(&mut t, &tip);
+    for (part, mut text, mut n) in &mut parts {
+        let s = match part {
+            Part::Title => &tip.title,
+            Part::Body => &tip.body,
+            Part::Game => &tip.game,
+            Part::Period => &tip.period,
+            Part::Hint => &tip.hint,
+        };
+        show(&mut n, !s.is_empty());
+        set_text(&mut text, s);
     }
-    // Beside the cursor, flipped to stay on screen.
+    // Beside the cursor, flipped to stay on screen. Node positions are in
+    // scaled UI units; the cursor is in logical pixels.
+    let k = ui_scale.0.max(0.1);
     let size = computed.size() * computed.inverse_scale_factor();
-    let (w, h) = (win.width(), win.height());
+    let cursor = cursor / k;
+    let (w, h) = (win.width() / k, win.height() / k);
     let x = if cursor.x + 18.0 + size.x > w { cursor.x - 12.0 - size.x } else { cursor.x + 18.0 };
     let y = if cursor.y + 20.0 + size.y > h { cursor.y - 8.0 - size.y } else { cursor.y + 20.0 };
     node.left = px(x.max(0.0));

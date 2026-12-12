@@ -54,18 +54,24 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>, s: Res<SimRes>, mut image
     let handle = images.add(image);
     commands.insert_resource(Survey { base, image: handle.clone(), next: 0.0 });
     let f = &*fonts;
+    // The staff maps sit on top of the survey, in one column at the corner.
     commands
         .spawn((
-            paper(Node {
+            Node {
                 position_type: PositionType::Absolute,
                 bottom: px(8),
                 right: px(8),
                 flex_direction: FlexDirection::Column,
-                padding: UiRect::all(px(7)),
+                align_items: AlignItems::FlexEnd,
+                row_gap: px(6),
                 ..default()
-            }),
-            Name::new("hud: survey map"),
+            },
+            Pickable::IGNORE,
+            Name::new("hud: survey corner"),
         ))
+        .with_children(|col| {
+            super::overlay_bar::spawn(col, f, SIZE + 19.0);
+            col.spawn((paper(Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(7)), ..default() }), Name::new("hud: survey map")))
         .with_children(|p| {
             p.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Baseline, ..default() })
                 .with_children(|r| {
@@ -79,6 +85,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>, s: Res<SimRes>, mut image
                 MapImage,
                 Tip("Click or drag to look there.\nBlue: our units (gold, selected). Red: the enemy as last reported.\nSquares: towns. Gilt: what the camera sees.".into()),
             ));
+        });
         });
 }
 

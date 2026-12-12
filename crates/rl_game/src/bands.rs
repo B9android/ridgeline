@@ -88,6 +88,13 @@ pub struct Survey {
     /// field and town patterns in world space.
     #[uniform(102)]
     pub origin: Vec4,
+    /// The staff map laid over the ground (see `overlay.rs`): x0, y0, size
+    /// of the square it covers (world metres), and its strength 0..1.
+    #[uniform(103)]
+    pub overlay_rect: Vec4,
+    #[texture(104)]
+    #[sampler(105)]
+    pub overlay: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for Survey {
@@ -105,7 +112,7 @@ pub struct Ground(pub Handle<GroundMaterial>);
 pub fn ground_material(materials: &mut Assets<GroundMaterial>) -> Handle<GroundMaterial> {
     materials.add(GroundMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.93, reflectance: 0.18, ..default() },
-        extension: Survey { map: Vec4::new(0.0, 10.0, 1.2, 0.0), weather: Vec4::new(0.0, 0.0, 10_000.0, 0.0), origin: Vec4::ZERO },
+        extension: Survey { map: Vec4::new(0.0, 10.0, 1.2, 0.0), weather: Vec4::new(0.0, 0.0, 10_000.0, 0.0), origin: Vec4::ZERO, overlay_rect: Vec4::ZERO, overlay: None },
     })
 }
 
