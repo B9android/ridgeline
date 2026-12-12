@@ -61,8 +61,8 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
         .with_children(|t| {
             t.spawn((label(&fonts.title, "", 15.0, INK), Part::Title, Pickable::IGNORE));
             t.spawn((label(&fonts.body, "", 14.0, INK), Part::Body, Pickable::IGNORE));
-            t.spawn((label(&fonts.body, "", 13.0, INK), Part::Game, Node { margin: UiRect::top(px(5)), ..default() }, Pickable::IGNORE));
-            t.spawn((label(&fonts.body, "", 13.0, INK_SOFT), Part::Period, Node { margin: UiRect::top(px(4)), ..default() }, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 13.0, INK), Part::Game, Node { margin: UiRect::top(px(5)), width: percent(100), ..default() }, Pickable::IGNORE));
+            t.spawn((label(&fonts.body, "", 13.0, INK_SOFT), Part::Period, Node { margin: UiRect::top(px(4)), width: percent(100), ..default() }, Pickable::IGNORE));
             t.spawn((label(&fonts.body, "", 11.0, INK_FAINT), Part::Hint, Node { margin: UiRect::top(px(3)), ..default() }, Pickable::IGNORE));
         });
 }
@@ -203,6 +203,9 @@ fn ground(sim: &Sim, p: Vec2, shown: Option<Kind>, expanded: bool) -> Option<Tip
     let at = V2::new(Fx::from_num(p.x), Fx::from_num(p.y));
     let w = &sim.world;
     let g = w.ground_at(at);
+    if g.is_water() {
+        return None;
+    }
     let mut name = g.name().to_string();
     if let Some(c) = name.get_mut(0..1) {
         c.make_ascii_uppercase();
@@ -323,6 +326,12 @@ fn update(
     };
     show(&mut node, tip.is_some());
     let Some(tip) = tip else { return };
+    // Opened out, the tip has a fixed measure, so long paragraphs wrap
+    // inside the paper instead of spilling below it.
+    let width = if tip.game.is_empty() { Val::Auto } else { px(380) };
+    if node.width != width {
+        node.width = width;
+    }
     for (part, mut text, mut n) in &mut parts {
         let s = match part {
             Part::Title => &tip.title,

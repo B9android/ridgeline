@@ -503,7 +503,7 @@ pub static ENTRIES: &[Entry] = &[
         Overlays,
         "Command Map",
         "How long an order takes to arrive, by courier from headquarters.",
-        "Rings around headquarters mark every two minutes of a courier's ride. Within the general's earshot orders are heard at once. Lines show couriers riding now, to the unit they seek.",
+        "Rings around headquarters mark each minute of a courier's ride, and the wash darkens as orders grow staler. Within the general's earshot orders are heard at once. Lines show couriers riding now, to the unit they seek.",
         "Wellington rode his line all day to be within earshot of where it mattered."
     ),
 ];

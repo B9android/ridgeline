@@ -136,7 +136,7 @@ impl Kind {
             ],
             Kind::Command => &[
                 (EARSHOT, "Within the general's earshot: orders at once"),
-                (RIDE, "Each ring: two more minutes of a courier's ride"),
+                (RIDE, "Each ring: one more minute of a courier's ride"),
             ],
         }
     }
@@ -611,8 +611,8 @@ impl Snapshot {
                     return (EARSHOT, 150, -1);
                 }
                 let secs = d / self.courier;
-                let ring = (secs / 120.0).floor() as i32;
-                let a = (25.0 + (secs / 900.0).min(1.0) * 110.0) as u8;
+                let ring = (secs / 60.0).floor() as i32;
+                let a = (45.0 + (secs / 600.0).min(1.0) * 120.0) as u8;
                 (RIDE, a, ring.min(40))
             }
         }
