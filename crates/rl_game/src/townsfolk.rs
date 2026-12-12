@@ -232,21 +232,39 @@ fn seal_mesh() -> Mesh {
     m.build()
 }
 
-/// Where a patron stands: in the street near the middle of their town.
-fn stand_at(w: &rl_world::World, town: Vec2, k: u32) -> Vec2 {
+/// Is this spot open ground: no house, wall, tree or water within `margin` metres?
+fn open(w: &rl_world::World, p: Vec2, margin: f32) -> bool {
     use rl_world::Ground;
+    let g = w.ground_at_m(p.x as i64, p.y as i64);
+    !g.is_water()
+        && !matches!(g, Ground::Forest | Ground::Orchard | Ground::Swamp | Ground::Marsh)
+        && w.building_near(((p.x * 10.0) as i64, (p.y * 10.0) as i64), (margin * 10.0) as i64).is_none()
+}
+
+/// Where a patron stands: in the street near the middle of their town,
+/// clear of the houses, with room in front for the camera.
+fn stand_at(w: &rl_world::World, town: Vec2, k: u32) -> Vec2 {
     let a0 = k as f32 * 2.399;
-    for r in [9.0f32, 14.0, 20.0, 28.0, 36.0] {
-        for s in 0..8 {
-            let a = a0 + s as f32 * std::f32::consts::TAU / 8.0;
+    let mut fallback = None;
+    for r in [8.0f32, 12.0, 17.0, 23.0, 30.0, 40.0, 52.0] {
+        for s in 0..12 {
+            let a = a0 + s as f32 * std::f32::consts::TAU / 12.0;
             let p = town + Vec2::new(a.cos(), a.sin()) * r;
-            let g = w.ground_at_m(p.x as i64, p.y as i64);
-            if matches!(g, Ground::Road | Ground::Grass | Ground::Pasture | Ground::Field) {
+            if !open(w, p, 2.0) {
+                continue;
+            }
+            fallback.get_or_insert(p);
+            // Room for the camera on some side.
+            let room = (0..8).any(|d| {
+                let dir = Vec2::from_angle(d as f32 * std::f32::consts::FRAC_PI_4);
+                (1..=8).all(|i| open(w, p + dir * i as f32, 0.8))
+            });
+            if room {
                 return p;
             }
         }
     }
-    town + Vec2::new(a0.cos(), a0.sin()) * 9.0
+    fallback.unwrap_or(town + Vec2::new(a0.cos(), a0.sin()) * 9.0)
 }
 
 fn setup(mut commands: Commands, s: Res<SimRes>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
@@ -327,7 +345,7 @@ fn place(
         };
         let k = near(true).or(near(false))?;
         let (x, y) = c.towns[k].pos.to_f32();
-        Some(stand_at(w, Vec2::new(x, y), 7))
+        Some(stand_at(w, Vec2::new(x, y), 31))
     });
     let cam_xy = rig.focus - Vec2::new(rig.yaw.cos(), rig.yaw.sin()) * rig.dist * rig.pitch.cos();
     for (mut p, mut tr, mut vis) in &mut people {
@@ -448,15 +466,18 @@ fn view_camera(
             .map(|k| (-front).to_angle() + 0.35 + k as f32 * std::f32::consts::TAU / 16.0)
             .min_by_key(|&yaw| {
                 let back = -Vec2::new(yaw.cos(), yaw.sin());
-                let blocked = (1..=10)
-                    .filter(|&i| {
-                        let q = p.at + back * (i as f32 * 0.9);
-                        matches!(w.ground_at_m(q.x as i64, q.y as i64), rl_world::Ground::Town | rl_world::Ground::Forest | rl_world::Ground::Orchard)
-                    })
-                    .count();
+                let blocked = (1..=10).filter(|&i| !open(w, p.at + back * (i as f32 * 0.85), 0.8)).count();
                 blocked
             });
-        best.unwrap_or(0.0)
+        let yaw = best.unwrap_or(0.0);
+        debug!(
+            "letter {task}: sender {who} at ({:.0}, {:.0}), ground {:?}, height {:.1} m; camera bearing {yaw:.2}",
+            p.at.x,
+            p.at.y,
+            w.ground_at_m(p.at.x as i64, p.at.y as i64),
+            w.height_f32(p.at.x, p.at.y)
+        );
+        yaw
     });
     let fwd = Vec2::new(yaw.cos(), yaw.sin());
     let right = Vec2::new(fwd.y, -fwd.x);

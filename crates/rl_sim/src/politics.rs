@@ -1058,15 +1058,19 @@ impl Sim {
             .filter(|&k| {
                 let pt = &p.patrons[k as usize];
                 let owner = c.towns[pt.town as usize].owner;
-                pt.kind != PatronKind::Government && (owner == Some(s) || owner.is_none() && matches!(pt.kind, PatronKind::Smuggler | PatronKind::Deserter | PatronKind::Mayor))
+                // Smugglers and deserters deal behind the enemy's lines too.
+                pt.kind != PatronKind::Government
+                    && (owner == Some(s)
+                        || owner.is_none() && pt.kind == PatronKind::Mayor
+                        || matches!(pt.kind, PatronKind::Smuggler | PatronKind::Deserter))
             })
             .collect();
         if cands.is_empty() {
             return;
         }
-        // A mission about one day in two.
+        // A mission about two days in three.
         let mut rng = p.rng.clone();
-        let roll = rng.below(2);
+        let roll = rng.below(3);
         let k = cands[rng.below(cands.len() as u64) as usize];
         self.campaign.as_mut().expect("campaign").politics.as_mut().expect("politics").rng = rng;
         if roll == 0 {
