@@ -69,6 +69,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     Row { slot, unit: None },
                     Hoverable,
                     Tip::default(),
+                    super::Lore("foot"),
                     Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
@@ -180,7 +181,7 @@ fn listed(sim: &Sim, sel: &Selection) -> (Vec<u32>, usize) {
 fn update(
     s: Res<SimRes>,
     sel: Res<Selection>,
-    mut rows: Query<(Entity, &mut Row, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut Tip, &mut Flash), Without<ArmFrame>>,
+    mut rows: Query<(Entity, &mut Row, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut Tip, &mut Flash, &mut super::Lore), Without<ArmFrame>>,
     mut texts: Query<(&Part, &RowOf, &mut Text, &mut TextColor)>,
     mut fills: Query<(&Part, &RowOf, &mut EaseFill, &mut BackgroundColor), (Without<Row>, Without<Text>, Without<ArmFrame>, Without<SymbolStroke>)>,
     mut riding: Query<(&RowOf, &mut Node), (With<Riding>, Without<Row>, Without<ArmFrame>, Without<SymbolStroke>)>,
@@ -194,7 +195,7 @@ fn update(
     let sim = &s.sim;
     let (ids, total) = listed(sim, &sel);
     let unit_of = |slot: usize| ids.get(slot).map(|&id| &sim.bns[id as usize]);
-    for (_, mut row, mut node, mut bg, mut border, mut tip, mut flash) in &mut rows {
+    for (_, mut row, mut node, mut bg, mut border, mut tip, mut flash, mut lore) in &mut rows {
         let b = unit_of(row.slot);
         row.unit = b.map(|b| b.id);
         show(&mut node, b.is_some());
@@ -215,6 +216,10 @@ fn update(
             *border = want_border;
         }
         let t = unit_tip(sim, b);
+        let key = crate::lore::unit_key(b);
+        if lore.0 != key {
+            lore.0 = key;
+        }
         if tip.0 != t {
             tip.0 = t;
         }

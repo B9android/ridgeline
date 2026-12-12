@@ -3,7 +3,7 @@
 //! Above it, a banner says what a click on the ground will do now (a pending
 //! order, or a work being laid out).
 
-use super::{Action, HudFonts, HudPointer, Pick, Tip, roster, set_text, show, theme::*};
+use super::{Action, HudFonts, HudPointer, Lore, Pick, Tip, roster, set_text, show, theme::*};
 use crate::{
     AppState, GameSet, Origin,
     camera::cursor_ground,
@@ -95,6 +95,24 @@ fn order_buttons() -> Vec<(&'static str, &'static str, Action, &'static str, &'s
     ]
 }
 
+/// The lore entry behind each order button.
+fn order_lore(name: &str) -> &'static str {
+    match name {
+        "Line" => "line",
+        "Column" => "column",
+        "Square" => "square",
+        "Halt" => "halt",
+        "March" => "march",
+        "Attack" => "attack",
+        "Hold" => "holdline",
+        "Charge" => "charge",
+        "Guns" => "gunsmove",
+        "By road" => "road",
+        "Works" => "works",
+        _ => "all",
+    }
+}
+
 fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
     let f = &*fonts;
     commands
@@ -135,7 +153,11 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(16), ..default() }).with_children(|body| {
                         body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(3), ..default() }).with_children(|g| {
                             for (i, name) in GAUGES.iter().enumerate() {
-                                g.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() })
+                                let mut row = g.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() });
+                                if let Some(key) = [None, Some("cohesion"), Some("resolve")][i] {
+                                    row.insert(Lore(key));
+                                }
+                                row
                                     .with_children(|r| {
                                         r.spawn((Node { width: px(58), ..default() }, children![label(&f.body, *name, 13.0, INK_SOFT)]));
                                         gauge(r, px(170), 8.0, GOOD, Part::Fill(i));
@@ -174,6 +196,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                                     action,
                                     OrderButton { arms },
                                     Tip(tip.into()),
+                                    Lore(order_lore(name)),
                                     Hoverable,
                                 ))
                                 .with_children(|b| {

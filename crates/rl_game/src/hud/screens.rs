@@ -42,6 +42,8 @@ pub enum Screen {
     Army,
     /// The campaign map.
     Map,
+    /// The handbook (F1, or a right-click on anything with an article).
+    Handbook,
 }
 
 /// The keys card (F1) is open.
@@ -63,10 +65,16 @@ impl Names {
 }
 
 /// M10: `--sheet army|map` opens a sheet at the start.
-fn open_sheet(launch: Res<Launch>, mut screen: ResMut<Screen>) {
+fn open_sheet(launch: Res<Launch>, mut screen: ResMut<Screen>, mut book: ResMut<super::help::Book>) {
     match launch.sheet.as_deref() {
         Some("army") => *screen = Screen::Army,
         Some("map") => *screen = Screen::Map,
+        Some(h) if h.starts_with("handbook") => {
+            *screen = Screen::Handbook;
+            if let Some(key) = h.strip_prefix("handbook:") {
+                book.at_entry(key);
+            }
+        }
         _ => {}
     }
 }

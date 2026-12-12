@@ -100,6 +100,8 @@ One `RidgelinePlugin` adds fourteen small plugins. Each owns one concern:
 | `CameraPlugin` | Orbit rig, tilt-shift depth of field, ground picking, loading screen |
 | `InputPlugin` | Keys and mouse to `Order`s: intents, courier orders, charges, build mode; pause and speed |
 | `HudPlugin` | Clock, weather, doctrines, strength and morale of every unit, officers' intents, couriers, belief, works; the book of orders (Esc: save, load, leave), the army sheet (N: rename, raise) and the campaign map (C), drawn with the survey as an engraved paper map by `hud/papermap.rs` |
+| `OverlayPlugin` | The staff maps (`overlay.rs`): Supply, Ground, Sight, Fire, Hold and Command, one at a time, picked on the strip above the survey map or shown by the action in hand. Each is a texture around the camera, painted off the main thread from a snapshot of the sim and laid into the ground shader (`ground.wesl`), with inked edges; fire arcs, gun reach and charge targets are gizmos. The HUD scales with the window (`hud/scale.rs`) |
+| `lore.rs` | Every explanation in the game, written once: tooltips (which open out as the pointer rests), overlay legends and the handbook read the same entries, with numbers taken from the rules |
 | `MenuPlugin` | The main menu (`menu.rs`): continue, a new campaign or battle with a live survey of the island, load; it fills `Launch` as the command line would. `saves.rs` lists saves and restarts the game to load one or return to the menu |
 | `EffectsPlugin` | Muzzle puffs where men actually fired; cloud banks drawn from the sim's smoke field; couriers riding between officers and units |
 | `TownsPlugin` | Campaign towns: a banner in the holder's colours and a marker per building, growing with the camera distance |

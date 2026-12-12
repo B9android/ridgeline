@@ -95,6 +95,13 @@ pub struct Survey {
     pub sun: Vec4,
     #[uniform(105)]
     pub wind: Vec4,
+    /// The staff map laid over the ground (see `overlay.rs`): x0, y0, size
+    /// of the square it covers (world metres), and its strength 0..1.
+    #[uniform(106)]
+    pub overlay_rect: Vec4,
+    #[texture(107)]
+    #[sampler(108)]
+    pub overlay: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for Survey {

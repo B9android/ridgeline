@@ -38,9 +38,11 @@ mod hud;
 mod input;
 mod landmarks;
 mod life;
+mod lore;
 mod menu;
 mod meshes;
 mod night;
+mod overlay;
 mod playtest;
 mod replay;
 mod sound;
@@ -137,6 +139,8 @@ pub struct Launch {
     pub style: Option<String>,
     /// art: `--no-hud` hides the panels (style comparisons).
     pub no_hud: bool,
+    /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
+    pub overlay: Option<String>,
 }
 
 impl Launch {
@@ -185,6 +189,7 @@ impl Launch {
             script: get("--script"),
             style: get("--style"),
             no_hud: args.iter().any(|a| a == "--no-hud"),
+            overlay: get("--overlay"),
         }
     }
 }
@@ -243,6 +248,7 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(sound::SoundPlugin)
             .add_plugins(playtest::PlaytestPlugin)
             .add_plugins(art_style::ArtStylePlugin)
+            .add_plugins(overlay::OverlayPlugin)
             .add_plugins(version::VersionPlugin);
     }
 }

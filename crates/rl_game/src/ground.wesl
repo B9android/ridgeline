@@ -106,6 +106,27 @@ fn cloud_shade(p: vec3<f32>, sky: vec4<f32>, sun: vec4<f32>) -> f32 {
     return cloud_cover(vec2(q.x, -q.z) + sky.xy, sky.z) * sun.w;
 }
 
+// The staff map (overlay.rs): x0, y0, size of the square it covers in world
+// metres, and its strength 0..1; an sRGB texture with alpha.
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> overlay_rect: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var overlay_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var overlay_smp: sampler;
+
+// The staff map over this point: colour and how much of it to lay on.
+fn staff_map(w: vec2<f32>) -> vec4<f32> {
+    if overlay_rect.w <= 0.0 {
+        return vec4(0.0);
+    }
+    let uv = (w - overlay_rect.xy) / overlay_rect.z;
+    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
+        return vec4(0.0);
+    }
+    let c = textureSampleLevel(overlay_tex, overlay_smp, uv, 0.0);
+    // Fade out toward the edge of the square, so it has no hard border.
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    return vec4(c.rgb, c.a * overlay_rect.w * smoothstep(0.0, 0.06, edge));
+}
+
 const INK: vec3<f32> = vec3(0.20, 0.13, 0.08);
 const PAPER: vec3<f32> = vec3(0.90, 0.85, 0.72);
 
@@ -375,6 +396,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // whisper of modelling from a light in the north-west, as engravers drew.
     let shade = 0.9 + 0.1 * clamp(dot(pbr_input.N, normalize(vec3(-0.5, 0.8, -0.4))), 0.0, 1.0);
     out.color = vec4(mix(lit.rgb, map_rgb * shade * 1.12, t), lit.a);
+    // The staff map is drawn unlit, like ink on the table: it reads at
+    // night and under cloud.
+    // Under a staff map the land goes quiet (half its colour), so the map's
+    // own colours read true instead of mixing with the greens.
+    let sm = staff_map(w);
+    let quiet = overlay_rect.w * 0.6;
+    let lum = dot(out.color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    out.color = vec4(mix(out.color.rgb, vec3(lum) * vec3(1.02, 1.0, 0.94), quiet), out.color.a);
+    out.color = vec4(mix(out.color.rgb, sm.rgb, sm.a), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }
     return out;

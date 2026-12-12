@@ -235,6 +235,7 @@ fn sync(
                         },
                         Act::Town(i as u32),
                         Tip(tip),
+                        super::Lore("town"),
                     ))
                     .with_children(|l| {
                         l.spawn((

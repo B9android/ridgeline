@@ -312,9 +312,32 @@ pub fn field(birds: bool) -> Vec<f32> {
     normalise(out, 0.5)
 }
 
+/// A leaf of the handbook turning: a rustle of paper that swells as the
+/// leaf lifts, and a soft flap as it settles.
+pub fn page(seed: u64) -> Vec<f32> {
+    let mut n = Noise(seed | 1);
+    let len = secs(0.5);
+    let (mut lo, mut hi, mut out) = (0.0f32, 0.0f32, Vec::with_capacity(len));
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        let x = n.next();
+        // Band-pass: the crackle of paper sits in the upper middle.
+        lo += (x - lo) * 0.55;
+        hi += (lo - hi) * 0.08;
+        let band = lo - hi;
+        let rustle = (t / 0.32).min(1.0).powi(2) * (-(t - 0.32).max(0.0) / 0.05).exp();
+        let crackle = if n.next() > 0.93 { 1.6 } else { 1.0 };
+        let flap = if t > 0.33 { (-(t - 0.33) / 0.025).exp() * (t * 900.0).sin() * 0.35 } else { 0.0 };
+        out.push(band * rustle * crackle + flap);
+    }
+    normalise(out, 0.45)
+}
+
 /// The synthesised clips.
 #[derive(Resource)]
 pub struct Sounds {
+    /// A leaf of the handbook turning.
+    pub page: Handle<Clip>,
     muskets: Vec<Handle<Clip>>,
     scatters: Vec<Handle<Clip>>,
     ranks: Vec<Handle<Clip>>,
@@ -398,8 +421,10 @@ impl Plugin for SoundPlugin {
 
 fn make_sounds(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
     let mut add = |v: Vec<f32>| clips.add(Clip { samples: v.into() });
+    let page = add(page(71));
     let mut set = |f: fn(u64) -> Vec<f32>, n: u64, seed: u64| (0..n).map(|k| add(f(seed + k))).collect::<Vec<_>>();
     let sounds = Sounds {
+        page,
         muskets: set(musket, 5, 3),
         scatters: set(scatter, 4, 51),
         ranks: set(rank_volley, 3, 71),
@@ -588,6 +613,7 @@ mod tests {
             ("crump", crump(3), 1.6),
             ("drums", drums(), 2.0),
             ("field", field(true), 8.0),
+            ("page", page(3), 0.5),
             ("thunder", thunder(3), 5.5),
         ] {
             assert_eq!(v.len(), secs(len), "{name} length");
@@ -615,6 +641,7 @@ mod tests {
             ("crump", crump(91)),
             ("drums", drums()),
             ("field_day", field(true)),
+            ("page", page(71)),
         ] {
             let mut b = Vec::new();
             let data = (v.len() * 2) as u32;

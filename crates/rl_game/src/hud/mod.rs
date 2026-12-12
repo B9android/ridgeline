@@ -30,6 +30,7 @@ mod doctrine;
 mod help;
 mod minimap;
 mod outcome;
+mod overlay_bar;
 pub mod papermap;
 mod pause;
 pub mod screens;
@@ -69,6 +70,7 @@ impl Plugin for HudPlugin {
                 doctrine::plugin,
                 outcome::plugin,
                 help::plugin,
+                overlay_bar::plugin,
             ))
             .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin, settings::plugin, toolbar::plugin));
     }
@@ -135,6 +137,27 @@ pub enum Action {
 /// tree from what the pointer is over).
 #[derive(Component, Default, Clone)]
 pub struct Tip(pub String);
+
+/// The lore entry a HUD element explains (see `crate::lore`). The tooltip
+/// adds the entry's tip, and, if the pointer rests, how it works and a note
+/// on the period; a right-click opens the handbook there.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lore(pub &'static str);
+
+/// The live unit under a point on the field, if any (nearest wins).
+pub fn unit_at(sim: &rl_sim::Sim, x: f32, y: f32) -> Option<&rl_sim::Battalion> {
+    let p = Vec2::new(x, y);
+    sim.bns
+        .iter()
+        .filter(|b| b.alive > 0)
+        .map(|b| {
+            let reach = (b.slots.line_frontage().to_num::<f32>() / 2.0).max(30.0);
+            (b, Vec2::from(b.pos.to_f32()).distance(p), reach)
+        })
+        .filter(|&(_, d, reach)| d < reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(b, ..)| b)
+}
 
 fn on_action(mut click: On<PointerClick>, actions: Query<&Action>, mut hp: ResMut<HudPointer>) {
     let Ok(&action) = actions.get(click.entity) else {

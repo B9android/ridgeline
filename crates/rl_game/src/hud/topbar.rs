@@ -1,7 +1,7 @@
 //! The banner across the top: the hour, the pace of time, the two armies'
 //! standing strength, wind and smoke, the view, and on campaign the purse.
 
-use super::{Action, HudFonts, Tip, set_text, show, theme::*};
+use super::{Action, HudFonts, Lore, Tip, set_text, show, theme::*};
 use crate::{AppState, GameSet, camera::CamRig, input::PLAYER, sim_bridge::SimRes};
 use bevy::prelude::*;
 use rl_sim::{Morale, Side};
@@ -147,6 +147,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                         ..default()
                     },
                     Tip::default(),
+                    Lore("weather"),
                     Slot::SkyTip,
                 ))
                 .with_children(|s| {
@@ -157,7 +158,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                 divider(row);
                 section(row, |s| {
                     s.spawn((label(&f.body, "", 14.0, INK), Slot::Wind));
-                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Smoke));
+                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Smoke, Lore("smoke")));
                     s.spawn((label(&f.body, "", 12.0, INK_SOFT), Slot::View));
                 });
             });
@@ -167,7 +168,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
             ))
             .with_children(|r| {
                 r.spawn(rule());
-                r.spawn((label(&f.body, "", 14.0, INK), Slot::Purse, Tip::default()));
+                r.spawn((label(&f.body, "", 14.0, INK), Slot::Purse, Tip::default(), Lore("purse")));
             });
         });
 }
