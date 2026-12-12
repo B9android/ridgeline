@@ -54,9 +54,34 @@ fn order(keys: &ButtonInput<KeyCode>, bn: u32, directive: Directive) -> Order {
     }
 }
 
-fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut s: ResMut<SimRes>, mut rig: ResMut<CamRig>) {
+fn time_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut s: ResMut<SimRes>,
+    mut rig: ResMut<CamRig>,
+    mut hp: ResMut<crate::hud::HudPointer>,
+    mut hurry: ResMut<crate::command_ui::Hurry>,
+) {
     if keys.just_pressed(KeyCode::Space) {
         s.paused = !s.paused;
+    }
+    // polish: "until news" (a top-bar button, no key): flat out until the
+    // next dispatch; any other change to the pace ends it.
+    if std::mem::take(&mut hp.hurry) {
+        match hurry.back_to.take() {
+            Some(back) => s.speed = back,
+            None => {
+                hurry.back_to = Some(s.speed);
+                s.speed = 2048.0;
+                s.paused = false;
+            }
+        }
+    }
+    if hurry.back_to.is_some()
+        && (keys.any_just_pressed([KeyCode::Space, KeyCode::Equal, KeyCode::Minus, KeyCode::NumpadAdd, KeyCode::NumpadSubtract]))
+    {
+        if let Some(back) = hurry.back_to.take() {
+            s.speed = back;
+        }
     }
     if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
         s.speed = (s.speed * 2.0).min(2048.0);
@@ -114,6 +139,16 @@ fn march_orders(
     }
     let Some((x, y)) = cursor_ground(&windows, &cams, &s.sim.world, &origin) else { return };
     let own = ordered_units(&s, &sel, &ALL_ARMS);
+    // polish: right-click on an enemy unit: the horse among the ordered
+    // units charge it, the rest march straight at it.
+    if let Some(target) = crate::command_ui::enemy_at(&s, x, y) {
+        let at = s.sim.bns[target as usize].pos;
+        for &bn in &own {
+            let d = if s.sim.bns[bn as usize].kind == Arm::Cavalry { Directive::Charge(target) } else { Directive::Move(at) };
+            orders.write(order(&keys, bn, d));
+        }
+        return;
+    }
     let n = own.len().max(1) as f32;
     let centre = own.iter().fold(Vec2::ZERO, |a, &bn| a + Vec2::from(s.sim.bns[bn as usize].pos.to_f32()) / n);
     for &bn in &own {
@@ -198,7 +233,9 @@ fn intent_orders(
     s: Res<SimRes>,
     sel: Res<Selection>,
     mut orders: MessageWriter<Order>,
+    mut notice: ResMut<crate::hud::Notice>,
 ) {
+    let refusal = &mut notice.0;
     let pressed = [KeyCode::KeyJ, KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyG, KeyCode::KeyM].into_iter().find(|&k| keys.just_pressed(k));
     let Some(key) = pressed else { return };
     let Some((x, y)) = cursor_ground(&windows, &cams, &s.sim.world, &origin) else { return };
@@ -222,8 +259,12 @@ fn intent_orders(
         }
         KeyCode::KeyK => {
             let target = sim.bns.iter().filter(|b| b.side != PLAYER && b.alive > 0).min_by_key(|b| b.pos.dist(at)).map(|b| b.id);
+            let horse = of_kind(Arm::Cavalry);
+            if horse.is_empty() {
+                *refusal = Some("there is no horse in the selection to charge with".into());
+            }
             if let Some(target) = target {
-                for bn in of_kind(Arm::Cavalry) {
+                for bn in horse {
                     orders.write(order(&keys, bn, Directive::Charge(target)));
                 }
             }
@@ -248,7 +289,11 @@ fn intent_orders(
             }
         }
         _ => {
-            for (k, bn) in of_kind(Arm::Artillery).into_iter().enumerate() {
+            let guns = of_kind(Arm::Artillery);
+            if guns.is_empty() {
+                *refusal = Some("there are no guns in the selection to move up".into());
+            }
+            for (k, bn) in guns.into_iter().enumerate() {
                 // Batteries side by side, 60 m apart.
                 let spot = at + rl_core::V2::from_int(60 * k as i64, 0);
                 orders.write(order(&keys, bn, Directive::Move(spot)));

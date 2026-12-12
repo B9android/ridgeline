@@ -55,6 +55,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--divisions N` | Campaign: divisions in each corps (default 2) |
 | `--oob file` | M7: fight the battle an order-of-battle file describes (`rl_cli oob new` writes one to edit) |
 | `--replay file` | M7: watch a save as a replay: the free camera, Space and + / - as usual, `[` / `]` jump five minutes back or forward (Shift: half an hour), Home and End; the bar checks the state hash when the replay reaches the end of the save |
+| `--script file` | Play from a script of mouse and key input with screenshots, e.g. under `xvfb-run` (see `crates/rl_game/src/playtest.rs`): play-tests of whole interactions without a person at the keys |
 | `--screenshot out.png [--frames N]` | Render N frames, save a screenshot and exit (works headless under `xvfb-run` with Mesa's software Vulkan). `tools/shots.sh out_dir` renders the whole visual regression set |
 | `--version` | Print the version and git commit and exit. The same text is always shown in the bottom-left corner of the window and in its title bar, so quote it when reporting a bug |
 
@@ -65,10 +66,13 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | WASD or arrows | Pan |
 | Q / E | Rotate |
 | R / F | Tilt |
-| Mouse wheel | Zoom from 12 m to 30 km: figures under 600 m, unit blocks above, a hand-drawn survey map from 1.5 km |
+| Mouse to a window edge | Pan |
+| Mouse wheel | Zoom from 12 m to 30 km (about 25 notches), easing there and toward the ground under the cursor: figures under 600 m, unit blocks above, a hand-drawn survey map from 1.5 km |
+| Middle-drag (or Alt + left-drag) | Orbit: across turns, up and down tilts |
 | Left-click | Select a French unit; Shift+click adds or removes one; a click on open ground clears. Selected units show a ring and a line to where they are going |
+| Left-drag | Box-select every unit of ours inside (Shift adds) |
 | Tab | Select the whole army |
-| Right-click | March the selected units (the army's foot when nothing is selected) to that point, keeping their places (orders ride by courier unless the general is within earshot) |
+| Right-click | March the selected units (the army's foot when nothing is selected) to that point, keeping their places (orders ride by courier unless the general is within earshot). On an enemy unit: the horse charge it and the rest march at it |
 | J | Your general attacks the point under the cursor |
 | L | Your general holds a line through the cursor and digs in |
 | K | The selected horse (or all horse) charge the enemy unit nearest the cursor |
@@ -78,18 +82,20 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | 1 / 2 / 3 | Line, column or square, for the selected foot (or all foot) |
 | H | Halt the selection (or all foot) |
 | B | Cycle the field works your doctrines unlock; left-click places one facing the enemy and sends the nearest idle selected battalion (or any) to dig it. Works go within 1 km of your troops. Esc cancels. |
-| Space | Pause |
+| Space | Pause. The top bar's **until news** button runs the clock flat out until the next dispatch (contact, a rout, a town, works finished, a regiment raised, a building done, a doctrine point, the enemy sighted), then pauses to read it |
 | + / - | Time compression (x0.25 to x2048). The HUD shows the speed the game is really keeping up; first contact drops it to x4 |
 | T | Tilt-shift depth of field on or off |
 | Y | Campaign: the doctrine menu. Number keys adopt one; Esc closes |
 | U / I / O | Campaign: raise a battalion of foot, a regiment of horse or a battery at your town nearest the cursor that can raise them |
 | P | Campaign: the building menu of your town nearest the cursor. Number keys build; Esc closes |
 | F5 | Quick save to `ridgeline.save` |
-| Esc | With nothing to cancel: the book of orders (save, load a save, the main menu, quit). The clock stops while it is open |
+| Esc | With nothing to cancel: the book of orders (save, load a save, settings, the main menu, quit). The clock stops while it is open. The **Orders**, **Army**, **Map** and **Doctrine** tabs in the lower left open the same sheets with the mouse |
 | C | Campaign: the map, drawn as an engraved map of about 1810. Click to look there; click a town of ours for its works |
 | N | The army: every regiment with strength, quality, morale, supply and whereabouts. Click a name to rename it; click its coat for the next colour; on campaign, set forced march, issue four days' bread, send a train's camp followers away, and raise regiments at a town you choose |
 | F9 | Sound off or on (`RIDGELINE_MUTE=1` starts muted) |
 | F1 | The keys, on a card |
+
+**Screens and settings.** The HUD is laid out for 1600 × 900 and scales to fit any window (80% at 1280 × 720, 160% at 2560 × 1440), so panels keep their places at every size. **Settings** (on the main menu and in the book of orders) picks the window size or full screen, a size for the papers (smaller, fitted, larger, largest) and tilt-shift focus; they are kept in `settings.txt` beside the saves folder. `--screenshot` and `--bench` always use 1600 × 900.
 
 **Menus and saves.** Started with no options, the game opens at a main menu: continue the last save, begin a campaign (choose the island by number and size with a live survey of it, your school of war and the enemy marshal's, the size of each army and the weather), a single battle, or load a game. Saves from the menus go to the platform's data folder (`~/.local/share/ridgeline/saves` on Linux, `%APPDATA%\Ridgeline\saves` on Windows, `~/Library/Application Support/Ridgeline/saves` on macOS; `RIDGELINE_SAVES` overrides it), with the names you gave regiments beside each save in `<save>.names`. Loading a save or going back to the menu from the field restarts the game with the right options.
 
