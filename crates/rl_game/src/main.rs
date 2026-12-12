@@ -13,7 +13,7 @@
 //! Space pause | +/- time compression | T tilt-shift on/off.
 //! Art styles (optional shaders, low poly by default): Esc, Art style.
 //! Campaign (`--scenario campaign [--french P] [--allied P] [--play]`):
-//! Y doctrine menu | U/I/O raise foot/horse/guns near the cursor | P building
+//! Y school of war (doctrine trees) | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).
 //!
 //! `--screenshot out.png [--frames N]` renders N battle frames, saves, exits.
@@ -110,7 +110,7 @@ pub struct Launch {
     pub divisions: u32,
     /// M9: campaign: corps a side (`--corps N`, default 1).
     pub corps: u32,
-    /// M10: open a sheet at the start (`--sheet army|map`), for screenshots.
+    /// M10: open a sheet at the start (`--sheet army|map|doctrine[:id]`), for screenshots.
     pub sheet: Option<String>,
     /// M14: open the first letter waiting (`--letter`), for screenshots.
     pub letter: bool,
