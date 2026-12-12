@@ -57,7 +57,8 @@ pub const TAG_STILL: u32 = 1 << 21;
 /// for a quarter of a minute, not charging. Its men stand easy and fidget.
 pub fn at_ease(sim: &rl_sim::Sim, b: &rl_sim::Battalion) -> bool {
     let quiet = 60;
-    let since = |t: u64| t == u64::MAX || sim.tick.saturating_sub(t) > quiet;
+    // 0 and MAX both mean never.
+    let since = |t: u64| t == u64::MAX || t == 0 || sim.tick.saturating_sub(t) > quiet;
     since(b.volley_tick) && since(b.last_fire_in) && b.charge.is_none() && b.morale != rl_sim::Morale::Routing
 }
 

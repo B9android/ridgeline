@@ -474,3 +474,33 @@ fn merge(mut a: Mesh, b: Mesh) -> Mesh {
     a.merge(&b).expect("same attributes");
     a
 }
+
+/// graphics: a man at the bivouac, musket stacked: seated on the ground
+/// with his hands out to the fire, or standing.
+pub fn camp_man(u: &Uniform, seated: bool) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let black = rgb(20, 18, 16);
+    let skin = rgb(222, 178, 150);
+    if !seated {
+        body(&mut m, u, u.coat, false);
+        m.cuboid(&t, Vec3::new(-0.24, 1.05, -0.08), Vec3::new(0.055, 0.24, 0.06), u.coat);
+        m.cuboid(&t, Vec3::new(0.24, 1.05, -0.08), Vec3::new(0.055, 0.24, 0.06), u.coat);
+        headgear(&mut m, Vec3::new(0.0, 1.48, 0.0), u, rgb(240, 238, 228));
+        return m.build();
+    }
+    // Seated: thighs forward along the ground, shins down, back upright.
+    for x in [-0.09f32, 0.09] {
+        m.cuboid(&t, Vec3::new(x, 0.12, -0.2), Vec3::new(0.075, 0.08, 0.22), u.trousers);
+        m.cuboid(&t, Vec3::new(x, 0.1, -0.48), Vec3::new(0.07, 0.1, 0.08), black);
+    }
+    m.cuboid(&t, Vec3::new(0.0, 0.5, 0.02), Vec3::new(0.2, 0.3, 0.12), u.coat);
+    m.cuboid(&t, Vec3::new(0.0, 0.25, 0.1), Vec3::new(0.18, 0.06, 0.05), u.facings);
+    // Hands out toward the fire.
+    let arm = |x: f32| Transform::from_xyz(x, 0.55, -0.2).with_rotation(Quat::from_rotation_x(1.1));
+    m.cuboid(&arm(-0.22), Vec3::ZERO, Vec3::new(0.05, 0.2, 0.055), u.coat);
+    m.cuboid(&arm(0.22), Vec3::ZERO, Vec3::new(0.05, 0.2, 0.055), u.coat);
+    m.cuboid(&t, Vec3::new(0.0, 0.92, 0.0), Vec3::new(0.1, 0.11, 0.1), skin);
+    headgear(&mut m, Vec3::new(0.0, 0.92, 0.0), u, rgb(240, 238, 228));
+    m.build()
+}

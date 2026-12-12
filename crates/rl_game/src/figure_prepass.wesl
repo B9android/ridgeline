@@ -28,6 +28,7 @@ struct FigureParams {
 //   bit 19 beating: a drummer's sticks and forearms beat the drum
 //   bit 20 flag: the colour's cloth ripples
 //   bit 21 still: the fallen, and anything else that must not stir
+//   bit 22 dancing: a man at the bivouac hops and turns to the singing
 fn fidget(t: f32, seed: f32, rate: f32) -> f32 {
     // Mostly still, now and then a slow movement and back.
     let w = sin(t * rate + seed * 2.7) * 0.5 + 0.5;
@@ -50,6 +51,18 @@ fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
             p.z = p.z + sin(p.x * 3.2 - t * 3.6 + seed) * 0.11 * p.x + sin(p.x * 7.0 - t * 6.1) * 0.02 * p.x;
             p.y = p.y - p.x * p.x * 0.03 * (1.0 + sin(t * 0.9 + seed));
         }
+        return p;
+    }
+    if (tag & 0x400000u) != 0u {
+        // A jig: hop on the beat, turn about, arms out.
+        let hop = abs(sin(t * 5.5 + seed));
+        if p.y > 0.8 && abs(p.x) > 0.18 && p.y < 1.4 {
+            p.y = p.y + 0.18 * (abs(p.x) - 0.18) / 0.1 * hop;
+        }
+        let a = t * 1.7 + seed;
+        let c = cos(a);
+        let s = sin(a);
+        p = vec3(p.x * c + p.z * s, p.y + hop * 0.12, -p.x * s + p.z * c);
         return p;
     }
     if beat && p.z < -0.18 && p.y > 1.02 {
