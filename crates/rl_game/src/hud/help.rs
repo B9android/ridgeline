@@ -56,7 +56,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Space  + -", "stop the clock, faster, slower (also the buttons on the top bar)"),
     ("F1", "this book"),
     ("Shortcuts", "1 2 3 line, column, square · H halt · J attack · L hold · K charge · G guns · M by road · B works · Tab all"),
-    ("Campaign", "C the map · N the army · Y doctrine · P works at a town · U I O raise · F5 quick save"),
+    ("Campaign", "C the map · N the army · Y the school of war (doctrine trees) · P works at a town · U I O raise · F5 quick save"),
 ];
 
 /// One page of the book.
