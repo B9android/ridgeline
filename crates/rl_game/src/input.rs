@@ -69,7 +69,7 @@ fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut s: ResMut<SimRes>, mut rig
     }
 }
 
-/// 1/2/3 and H: to the selected units (the foot of the whole army when
+/// 1/2/3, V and H: to the selected units (the foot of the whole army when
 /// nothing is selected). Formations are for the foot only.
 fn formation_orders(keys: Res<ButtonInput<KeyCode>>, s: Res<SimRes>, sel: Res<Selection>, menu: Res<Menu>, mut orders: MessageWriter<Order>) {
     if *menu != Menu::None {
@@ -80,6 +80,14 @@ fn formation_orders(keys: Res<ButtonInput<KeyCode>>, s: Res<SimRes>, sel: Res<Se
         if keys.just_pressed(key) {
             orders.write_batch(own.iter().map(|&bn| order(&keys, bn, Directive::Form(formation))));
         }
+    }
+    // V: the next way of firing, for all the selected foot together. The
+    // colonel gives it himself: no courier needed.
+    if keys.just_pressed(KeyCode::KeyV)
+        && let Some(&first) = own.first()
+    {
+        let mode = s.sim.bns[first as usize].fire.mode.next();
+        orders.write_batch(own.iter().map(|&bn| Order::Sim(Command::SetFire { bn, mode })));
     }
     if keys.just_pressed(KeyCode::KeyH) {
         let all = ordered_units(&s, &sel, &ALL_ARMS);

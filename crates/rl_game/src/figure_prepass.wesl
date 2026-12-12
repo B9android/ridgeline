@@ -28,8 +28,10 @@ struct FigureParams {
 //   bit 19 beating: a drummer's sticks and forearms beat the drum
 //   bit 20 flag: the colour's cloth ripples
 //   bit 21 still: the fallen, and anything else that must not stir
-//   bit 22 dancing: a man at the bivouac hops and turns to the singing
-//   bit 23 skirt: walks without swinging legs (the skirt hides them)
+//   bits 22..30 the musket drill: see `drill_place`
+//   bit 31 folk: not a soldier, never drills; then bit 22 is dancing (a man
+//          at the bivouac hops and turns) and bit 23 a skirt (walks
+//          without swinging legs)
 fn fidget(t: f32, seed: f32, rate: f32) -> f32 {
     // Mostly still, now and then a slow movement and back.
     let w = sin(t * rate + seed * 2.7) * 0.5 + 0.5;
@@ -37,8 +39,148 @@ fn fidget(t: f32, seed: f32, rate: f32) -> f32 {
     return k * k * (3.0 - 2.0 * k);
 }
 
+// --- drill: the musket manual (shared word for word with the prepass) ---
+// The soldier mesh parks his arms, musket and rammer far above him (y = 20,
+// 30, 40, 50; see `meshes::soldier`), each in its own frame. `drill_place`
+// puts them where the manual exercise has them this frame.
+//   bits 22..23 drill: 0 shouldered, 1 reload cycle, 2 make ready, 3 present
+//   bits 24..30 progress through the reload cycle, 0..127
+// Keyframes of the reload cycle (times shared with `rl_sim::drill::manual`):
+// a = musket centre (x, y, z) and pitch, b = left arm, right arm, body lean,
+// musket roll, c = rammer shown, rammer depth.
+struct Key {
+    t: f32,
+    a: vec4<f32>,
+    b: vec4<f32>,
+};
+
+struct Placed {
+    p: vec3<f32>,
+    n: vec3<f32>,
+};
+
+const SHOULDER_A = vec4<f32>(-0.3, 1.25, 0.02, 0.0);
+const SHOULDER_B = vec4<f32>(0.0, 0.0, 0.0, 0.12);
+const PRESENT_A = vec4<f32>(-0.1, 1.38, -0.77, -1.5708);
+const PRESENT_B = vec4<f32>(1.45, 1.15, 0.0, 0.0);
+const FIRE_A = vec4<f32>(-0.1, 1.41, -0.68, -1.40);
+const FIRE_B = vec4<f32>(1.3, 1.0, 0.1, 0.0);
+const READY_A = vec4<f32>(-0.08, 1.22, -0.32, -0.25);
+const READY_B = vec4<f32>(0.9, 0.75, 0.0, 0.0);
+const PRIME_A = vec4<f32>(-0.02, 1.05, -0.42, -1.05);
+const PRIME_B = vec4<f32>(0.85, 0.55, -0.04, 0.0);
+const LOAD_A = vec4<f32>(0.02, 0.74, -0.36, -0.1);
+
+fn drill_key(i: i32) -> Key {
+    var keys = array<Key, 15>(
+        Key(0.00, FIRE_A, FIRE_B),
+        Key(0.05, PRESENT_A, PRESENT_B),
+        Key(0.10, READY_A, READY_B),
+        Key(0.12, PRIME_A, PRIME_B),
+        Key(0.19, PRIME_A, vec4(0.85, 0.35, -0.04, 0.0)),
+        Key(0.22, LOAD_A, vec4(0.75, 0.3, -0.06, 0.0)),
+        Key(0.27, LOAD_A, vec4(0.75, -0.45, -0.06, 0.0)),
+        Key(0.33, LOAD_A, vec4(0.75, 2.0, -0.04, 0.0)),
+        Key(0.40, LOAD_A, vec4(0.75, 2.7, -0.03, 0.0)),
+        Key(0.70, LOAD_A, vec4(0.75, 2.6, -0.03, 0.0)),
+        Key(0.76, LOAD_A, vec4(0.75, 2.3, -0.04, 0.0)),
+        Key(0.82, LOAD_A, vec4(0.75, 0.3, -0.04, 0.0)),
+        Key(0.88, SHOULDER_A, SHOULDER_B),
+        Key(0.94, READY_A, READY_B),
+        Key(1.00, PRESENT_A, PRESENT_B),
+    );
+    return keys[i];
+}
+
+fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+fn rot_z(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+}
+
+fn drill_place(p_in: vec3<f32>, n_in: vec3<f32>, tag: u32, t: f32) -> Placed {
+    var out: Placed;
+    out.p = p_in;
+    out.n = n_in;
+    let drill = select((tag >> 22u) & 3u, 0u, (tag & 0x80000000u) != 0u);
+    let parked = p_in.y > 15.0;
+    if !parked && drill == 0u {
+        return out;
+    }
+    let part = select(0, i32(round(p_in.y / 10.0)), parked);
+    let local = p_in - vec3(0.0, f32(part) * 10.0, 0.0);
+    let f = f32((tag >> 24u) & 127u) / 127.0;
+    let seed = f32(tag & 0xffffu);
+    var a = SHOULDER_A;
+    var b = SHOULDER_B;
+    var ram = 0.0;
+    var depth = 0.0;
+    if drill == 1u {
+        var i = 0;
+        loop {
+            if i >= 13 || drill_key(i + 1).t > f {
+                break;
+            }
+            i = i + 1;
+        }
+        let k0 = drill_key(i);
+        let k1 = drill_key(i + 1);
+        let u = smoothstep(0.0, 1.0, clamp((f - k0.t) / max(k1.t - k0.t, 0.001), 0.0, 1.0));
+        a = mix(k0.a, k1.a, u);
+        b = mix(k0.b, k1.b, u);
+        // Two strokes of the rammer, hand up and down with it.
+        if f > 0.38 && f < 0.78 {
+            ram = 1.0;
+            let r = clamp((f - 0.40) / 0.30, 0.0, 1.0);
+            depth = 0.36 * (0.5 - 0.5 * cos(r * 12.566));
+            b.y = b.y - depth * 1.1;
+        }
+    } else if drill == 2u {
+        a = READY_A;
+        b = READY_B;
+    } else if drill == 3u {
+        a = PRESENT_A;
+        b = PRESENT_B;
+        // Holding the aim: a slow small wander of the muzzle.
+        a.w = a.w + sin(t * 1.3 + seed) * 0.02;
+    }
+    if !parked {
+        // The body: only the lean.
+    } else if part == 2 {
+        let r = rot_x(rot_z(local, b.w), a.w);
+        out.p = a.xyz + r;
+        out.n = rot_x(rot_z(n_in, b.w), a.w);
+    } else if part == 3 || part == 4 {
+        let right = part == 4;
+        let swing = select(b.x, b.y, right);
+        // Arms come in toward the musket as they come up.
+        let inward = 0.3 * smoothstep(0.3, 1.2, abs(swing)) * select(1.0, -1.0, right);
+        let pivot = vec3(select(-0.25, 0.25, right), 1.3, -0.02);
+        out.p = pivot + rot_z(rot_x(local, swing), inward);
+        out.n = rot_z(rot_x(n_in, swing), inward);
+    } else {
+        // The rammer: above the muzzle while ramming, else folded away.
+        let muzzle = a.xyz + rot_x(rot_z(vec3(0.0, 0.72, 0.0), b.w), a.w);
+        out.p = muzzle + vec3(0.0, 0.4 - depth, 0.0) + local * ram;
+        out.n = n_in;
+    }
+    // Recoil and the lean of the loading: the body above the hips leans.
+    if abs(b.z) > 0.001 && out.p.y > 0.85 {
+        out.p = vec3(0.0, 0.85, 0.0) + rot_x(out.p - vec3(0.0, 0.85, 0.0), b.z);
+        out.n = rot_x(out.n, b.z);
+    }
+    return out;
+}
+// --- end drill ---
+
 fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
-    var p = p_in;
+    var p = drill_place(p_in, vec3<f32>(0.0, 1.0, 0.0), tag, t).p;
     if (tag & 0x200000u) != 0u {
         return p;
     }
@@ -54,7 +196,7 @@ fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
         }
         return p;
     }
-    if (tag & 0x400000u) != 0u {
+    if (tag & 0x80400000u) == 0x80400000u {
         // A jig: hop on the beat, turn about, arms out.
         let hop = abs(sin(t * 5.5 + seed));
         if p.y > 0.8 && abs(p.x) > 0.18 && p.y < 1.4 {
@@ -74,7 +216,7 @@ fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
         let rate = select(7.0, 11.0, quad);
         let ph = t * rate + seed * 0.37;
         let hip = select(0.77, 0.84, quad);
-        if p.y < hip && (tag & 0x800000u) == 0u {
+        if p.y < hip && (tag & 0x80800000u) != 0x80800000u {
             var side = select(-1.0, 1.0, p.x > 0.0);
             var pivot_z = 0.0;
             if quad {
@@ -143,7 +285,7 @@ fn vertex(vin: Vertex) -> VertexOutput {
 @if(VERTEX_UVS_B)
     out.uv_b = v.uv_b;
 @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS)
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vin.instance_index);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(drill_place(v.position, v.normal, tag, globals.time).n, vin.instance_index);
 @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, v.tangent, vin.instance_index);
 @if(VERTEX_COLORS)

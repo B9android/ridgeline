@@ -442,7 +442,7 @@ fn draw_camp(
         if mesh.0 != *want {
             mesh.0 = want.clone();
         }
-        let tagbits = ((info.2 * 31 + c.seat as u32) & 0xffff) | if dancing { 1 << 22 } else { 0 } | crate::units::TAG_EASE;
+        let tagbits = ((info.2 * 31 + c.seat as u32) & 0xffff) | if dancing { 1 << 22 } else { 0 } | crate::units::TAG_FOLK | crate::units::TAG_EASE;
         tag.set_if_neq(MeshTag::new(tagbits));
         let q = p + off;
         let (wx, wy) = crate::from3(&origin, q);

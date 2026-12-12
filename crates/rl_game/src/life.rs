@@ -356,7 +356,7 @@ fn walk(
         let bits = (i as u32 & 0xffff)
             | if moving { TAG_MOVING } else { TAG_EASE }
             | if walker.kind.quad() { TAG_QUAD } else { 0 }
-            | if walker.kind == Kind::Woman { 1 << 23 } else { 0 };
+            | if walker.kind == Kind::Woman { crate::units::TAG_FOLK | (1 << 23) } else { crate::units::TAG_FOLK };
         tag.set_if_neq(MeshTag::new(bits));
         let rot = Transform::IDENTITY.looking_to(Vec3::new(dir.x, 0.0, -dir.y), Vec3::Y).rotation;
         *tr = Transform { translation: crate::to3(&origin, p.x, p.y, h), rotation: rot, scale: Vec3::splat(walker.kind.scale()) };

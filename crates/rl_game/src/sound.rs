@@ -1,11 +1,15 @@
 //! M10: the sound of the field. Musketry, guns, drums and the field itself,
-//! all synthesised at start-up (no sound files): a musket's crack and the
-//! roll of a volley, the thump and rumble of a gun, a drum beating the pas
-//! de charge, and wind over the grass with birds by day.
+//! all synthesised at start-up (no sound files): a musket's crack and boom,
+//! the crackle of fire at will, the ripple of a rank's volley and the great
+//! tearing crash of a battalion's, the blast and rumble of a gun, the crump
+//! of a round shot striking the ground, a drum beating the pas de charge,
+//! and wind over the grass with birds by day.
 //!
-//! What is heard follows the sim: a battalion or battery that fired this
-//! frame is heard from where the camera is, quieter with distance and late
-//! by the speed of sound; drums beat while our foot advance in column near
+//! What is heard follows the sim (through `fire.rs`'s list of this frame's
+//! fire): a battalion or battery that fired is heard from where the camera
+//! is, quieter with distance and late by the speed of sound; how many
+//! muskets went off picks the sound; shot is heard where it strikes, once it
+//! has flown there; drums beat while our foot advance in column near
 //! the camera; the field is always there, softer when the camera is high.
 //! Sound never touches the sim, so it cannot change a replay.
 //!
@@ -22,7 +26,7 @@ use std::sync::Arc;
 /// Samples a second.
 pub const RATE: u32 = 22_050;
 /// At most this many one-shot sounds at once.
-const MAX_VOICES: usize = 14;
+const MAX_VOICES: usize = 24;
 /// Speed of sound, m/s.
 const SOUND_MPS: f32 = 340.0;
 
@@ -92,61 +96,143 @@ fn normalise(mut v: Vec<f32>, peak: f32) -> Vec<f32> {
     v
 }
 
-/// One musket: a sharp crack and a short, duller tail.
+/// Soft-clip a clip: a musket shot is louder than a clean recording, so
+/// squash the peaks and keep the body (more loudness for the same peak).
+fn drive(mut v: Vec<f32>, k: f32) -> Vec<f32> {
+    let n = k.tanh();
+    for x in &mut v {
+        *x = (*x * k).tanh() / n;
+    }
+    v
+}
+
+/// Mix `src` into `out` at sample `at`, scaled.
+fn mix(out: &mut [f32], src: &[f32], at: usize, gain: f32) {
+    for (j, s) in src.iter().enumerate() {
+        if let Some(o) = out.get_mut(at + j) {
+            *o += s * gain;
+        }
+    }
+}
+
+/// Echo off the hills: a few late, softer copies.
+fn echo(out: &mut [f32], taps: &[(f32, f32)]) {
+    for &(delay, gain) in taps {
+        let d = secs(delay);
+        for i in (d..out.len()).rev() {
+            out[i] += out[i - d] * gain;
+        }
+    }
+}
+
+/// One musket: the crack of the charge, the boom of the barrel, a short
+/// rough tail.
 pub fn musket(seed: u64) -> Vec<f32> {
     let mut n = Noise(seed | 1);
     let len = secs(0.45);
     let (mut lp, mut out) = (0.0f32, Vec::with_capacity(len));
+    let pitch = 85.0 + (seed % 23) as f32;
     for i in 0..len {
         let t = i as f32 / RATE as f32;
         let x = n.next();
-        lp += (x - lp) * 0.25;
-        let crack = x * (-t / 0.006).exp();
-        let tail = lp * 0.6 * (-t / 0.09).exp();
-        out.push(crack + tail);
+        lp += (x - lp) * 0.22;
+        let crack = x * (-t / 0.005).exp() * 1.3;
+        let boom = (std::f32::consts::TAU * pitch * t).sin() * (-t / 0.05).exp() * 0.9;
+        let tail = lp * 0.75 * (-t / 0.1).exp();
+        out.push(crack + boom + tail);
     }
-    normalise(out, 0.9)
+    normalise(drive(out, 2.2), 0.95)
 }
 
-/// A volley: a battalion's muskets going off over about half a second,
-/// then the echo rolling away.
-pub fn volley(seed: u64) -> Vec<f32> {
-    let mut out = vec![0.0f32; secs(1.8)];
+/// Muskets going off: `count` of them within `spread` seconds, with an echo,
+/// `len` seconds in all. `boom` adds the deep thud of many going together.
+fn salvo(seed: u64, count: u64, spread: f32, len: f32, boom: f32) -> Vec<f32> {
+    let mut out = vec![0.0f32; secs(len)];
     let mut n = Noise(seed.wrapping_mul(0x9E37_79B9) | 1);
-    for k in 0..40u64 {
-        let start = secs(((n.next() + 1.0) * 0.5).powi(2) * 0.55);
+    for k in 0..count {
+        let u = (n.next() + 1.0) * 0.5;
+        let start = secs(u.powf(1.6) * spread);
         let m = musket(seed.wrapping_add(k * 7919));
-        let gain = 0.5 + 0.5 * (n.next() + 1.0) * 0.5;
-        for (j, s) in m.iter().enumerate() {
-            if let Some(o) = out.get_mut(start + j) {
-                *o += s * gain;
-            }
+        let gain = 0.55 + 0.45 * (n.next() + 1.0) * 0.5;
+        mix(&mut out, &m, start, gain);
+    }
+    if boom > 0.0 {
+        let mut lp = 0.0f32;
+        for i in 0..secs(1.2).min(out.len()) {
+            let t = i as f32 / RATE as f32;
+            lp += (n.next() - lp) * 0.04;
+            let thud = (std::f32::consts::TAU * (52.0 - 10.0 * t) * t).sin() * (-t / 0.22).exp();
+            out[i] += (thud + lp * 4.0 * (-t / 0.5).exp()) * boom * count as f32 * 0.25;
         }
     }
-    // Echo off the hills.
-    let d = secs(0.23);
-    for i in d..out.len() {
-        out[i] += out[i - d] * 0.25;
-    }
-    normalise(out, 0.95)
+    echo(&mut out, &[(0.21, 0.28), (0.47, 0.16), (0.83, 0.08)]);
+    normalise(drive(out, 1.8), 0.97)
 }
 
-/// A gun: a low thump and a long rumble.
+/// A few muskets at will: the crackle of a firefight.
+pub fn scatter(seed: u64) -> Vec<f32> {
+    salvo(seed, 3, 0.7, 1.3, 0.0)
+}
+
+/// One rank's volley: a sharp ripple of a score of muskets.
+pub fn rank_volley(seed: u64) -> Vec<f32> {
+    salvo(seed, 18, 0.22, 1.9, 0.6)
+}
+
+/// A battalion's volley: hundreds of muskets in a quarter of a second, one
+/// great tearing crash rolling away over the field.
+pub fn volley(seed: u64) -> Vec<f32> {
+    salvo(seed, 60, 0.3, 2.6, 1.0)
+}
+
+/// A gun: the blast, a deep thump, a long rumble rolling back off the hills.
 pub fn cannon(seed: u64) -> Vec<f32> {
     let mut n = Noise(seed | 1);
-    let len = secs(2.4);
+    let len = secs(3.4);
     let (mut lp1, mut lp2, mut out) = (0.0f32, 0.0f32, Vec::with_capacity(len));
     for i in 0..len {
         let t = i as f32 / RATE as f32;
         let x = n.next();
         lp1 += (x - lp1) * 0.08;
         lp2 += (lp1 - lp2) * 0.08;
-        let thump = (std::f32::consts::TAU * 48.0 * t).sin() * (-t / 0.18).exp();
-        let blast = x * (-t / 0.015).exp() * 0.5;
-        let rumble = lp2 * 6.0 * (-t / 0.7).exp();
-        out.push(thump + blast + rumble);
+        let thump = (std::f32::consts::TAU * (44.0 - 8.0 * t.min(1.0)) * t).sin() * (-t / 0.25).exp() * 1.3;
+        let body = (std::f32::consts::TAU * 72.0 * t).sin() * (-t / 0.09).exp() * 0.6;
+        let blast = x * (-t / 0.02).exp() * 0.9;
+        let rumble = lp2 * 7.0 * (-t / 0.9).exp();
+        out.push(thump + body + blast + rumble);
     }
-    normalise(out, 1.0)
+    echo(&mut out, &[(0.38, 0.3), (0.9, 0.18)]);
+    normalise(drive(out, 2.0), 1.0)
+}
+
+/// A round shot striking the ground: a heavy thud, the spray of earth, and
+/// clods pattering down.
+pub fn crump(seed: u64) -> Vec<f32> {
+    let mut n = Noise(seed.wrapping_mul(31) | 1);
+    let len = secs(1.6);
+    let (mut lp, mut hp_prev, mut out) = (0.0f32, 0.0f32, Vec::with_capacity(len));
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        let x = n.next();
+        lp += (x - lp) * 0.06;
+        let hp = x - hp_prev;
+        hp_prev = x;
+        let thud = (std::f32::consts::TAU * (58.0 - 20.0 * t) * t).sin() * (-t / 0.12).exp() * 1.2;
+        let spray = hp * 0.35 * (-t / 0.25).exp() * (t / 0.01).min(1.0);
+        let earth = lp * 5.0 * (-t / 0.35).exp();
+        out.push(thud + spray + earth);
+    }
+    // Clods coming down.
+    for k in 0..14 {
+        let at = secs(0.35 + (n.next() + 1.0) * 0.45);
+        for j in 0..secs(0.02) {
+            let t = j as f32 / RATE as f32;
+            if let Some(o) = out.get_mut(at + j) {
+                *o += n.next() * (-t / 0.004).exp() * 0.25 * (1.0 - k as f32 / 16.0);
+            }
+        }
+    }
+    normalise(drive(out, 1.6), 0.95)
 }
 
 /// graphics: thunder: a sharp crack for a near strike, then a long rolling
@@ -229,8 +315,12 @@ pub fn field(birds: bool) -> Vec<f32> {
 /// The synthesised clips.
 #[derive(Resource)]
 pub struct Sounds {
+    muskets: Vec<Handle<Clip>>,
+    scatters: Vec<Handle<Clip>>,
+    ranks: Vec<Handle<Clip>>,
     volleys: Vec<Handle<Clip>>,
     cannons: Vec<Handle<Clip>>,
+    crumps: Vec<Handle<Clip>>,
     drums: Handle<Clip>,
     day: Handle<Clip>,
     night: Handle<Clip>,
@@ -250,14 +340,39 @@ pub fn play_thunder(commands: &mut Commands, sounds: &Sounds, state: &SoundState
     ));
 }
 
+/// What a sound is, to pick its clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Musket,
+    Scatter,
+    Rank,
+    Volley,
+    Cannon,
+    Crump,
+}
+
+impl Sounds {
+    fn clip(&self, k: Kind, i: usize) -> Handle<Clip> {
+        let v = match k {
+            Kind::Musket => &self.muskets,
+            Kind::Scatter => &self.scatters,
+            Kind::Rank => &self.ranks,
+            Kind::Volley => &self.volleys,
+            Kind::Cannon => &self.cannons,
+            Kind::Crump => &self.crumps,
+        };
+        v[i % v.len()].clone()
+    }
+}
+
 /// Sound state: muted, and what was heard last frame.
 #[derive(Resource, Default)]
 pub struct SoundState {
     pub muted: bool,
-    /// The tick up to which shots have been heard.
-    heard_to: u64,
-    /// Shots waiting for their sound to arrive: (real seconds left, kind, volume).
-    pending: Vec<(f32, bool, f32)>,
+    /// Sounds on their way to the camera: (real seconds left, kind, volume).
+    pending: Vec<(f32, Kind, f32)>,
+    /// The sim second last heard, to notice a jump back.
+    heard_at: f32,
     next: usize,
 }
 
@@ -277,16 +392,25 @@ impl Plugin for SoundPlugin {
         app.add_audio_source::<Clip>()
             .insert_resource(SoundState { muted: std::env::var("RIDGELINE_MUTE").is_ok_and(|v| v == "1"), ..default() })
             .add_systems(Startup, make_sounds)
-            .add_systems(Update, (toggle_mute, shots, drums_and_field).run_if(resource_exists::<SimRes>));
+            .add_systems(Update, (toggle_mute, shots.after(crate::GameSet::Sync), drums_and_field).run_if(resource_exists::<SimRes>));
     }
 }
 
 fn make_sounds(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
     let mut add = |v: Vec<f32>| clips.add(Clip { samples: v.into() });
-    let volleys = (0..4u64).map(|k| add(volley(11 + k))).collect();
-    let cannons = (0..3u64).map(|k| add(cannon(31 + k))).collect();
-    let thunder = (0..3u64).map(|k| add(thunder(71 + k))).collect();
-    let sounds = Sounds { volleys, cannons, drums: add(drums()), day: add(field(true)), night: add(field(false)), thunder };
+    let mut set = |f: fn(u64) -> Vec<f32>, n: u64, seed: u64| (0..n).map(|k| add(f(seed + k))).collect::<Vec<_>>();
+    let sounds = Sounds {
+        muskets: set(musket, 5, 3),
+        scatters: set(scatter, 4, 51),
+        ranks: set(rank_volley, 3, 71),
+        volleys: set(volley, 4, 11),
+        cannons: set(cannon, 3, 31),
+        crumps: set(crump, 3, 91),
+        thunder: set(thunder, 3, 171),
+        drums: add(drums()),
+        day: add(field(true)),
+        night: add(field(false)),
+    };
     commands.insert_resource(sounds);
 }
 
@@ -312,45 +436,72 @@ fn scene(p: rl_core::V2) -> Vec3 {
     Vec3::new(p.x.to_num::<f32>(), 0.0, -p.y.to_num::<f32>())
 }
 
-/// Shots fired since last frame are heard, late by the distance, quieter
-/// further off; a few voices at most.
+/// Shots fired since last frame, and shot striking the ground, are heard
+/// late by the distance (sound in sim time; the game runs at `speed`),
+/// quieter further off; the loudest few at a time.
 fn shots(
     time: Res<Time>,
     s: Res<SimRes>,
     sounds: Option<Res<Sounds>>,
+    fire: Option<Res<crate::fire::Salvoes>>,
+    origin: Option<Res<crate::Origin>>,
     mut state: ResMut<SoundState>,
     cams: Query<&GlobalTransform, With<Camera3d>>,
     voices: Query<(), With<Voice>>,
     mut commands: Commands,
 ) {
-    let Some(sounds) = sounds else { return };
+    let (Some(sounds), Some(fire), Some(origin)) = (sounds, fire, origin) else { return };
     let Some(cam) = camera_at(&cams) else { return };
     let sim = &s.sim;
     let speed = s.speed.max(0.01);
-    // A jump back (load, replay scrub) restarts the count.
-    if sim.tick < state.heard_to || sim.tick > state.heard_to + 4 * 60 * 4 {
-        state.heard_to = sim.tick;
+    let now = sim.tick as f32 / rl_sim::TICKS_PER_SEC as f32;
+    // A jump back (load, replay scrub) silences what was on its way.
+    if now < state.heard_at {
         state.pending.clear();
     }
-    let from = state.heard_to;
-    for b in sim.bns.iter().filter(|b| b.alive > 0 && b.volley_tick > from && b.volley_tick <= sim.tick) {
-        let p = scene(b.pos);
-        let d = p.distance(cam);
-        let vol = (1.0 - d / 4000.0).clamp(0.0, 1.0).powi(2);
+    state.heard_at = now;
+    let at = |p: Vec2| crate::to3(&origin, p.x, p.y, sim.world.height_f32(p.x, p.y).max(0.0) + 1.5);
+    let fall = |d: f32, reach: f32| (1.0 - d / reach).clamp(0.0, 1.0).powi(2);
+    for v in &fire.salvoes {
+        let d = at(v.at).distance(cam);
+        let (kind, reach, loud) = match v.n {
+            _ if v.guns => (Kind::Cannon, 6000.0, 1.25),
+            // On the word of command the muskets go together.
+            n if v.mode == rl_sim::FireMode::Volley && n >= 12 => (Kind::Volley, 5000.0, 1.3),
+            n if v.mode == rl_sim::FireMode::ByRank && n >= 6 => (Kind::Rank, 4500.0, 1.1),
+            n if n >= 30 => (Kind::Volley, 5000.0, 1.25),
+            n if n >= 8 => (Kind::Rank, 4000.0, 1.0),
+            n if n >= 2 => (Kind::Scatter, 3000.0, 0.8),
+            _ => (Kind::Musket, 2500.0, 0.7),
+        };
+        let vol = fall(d, reach) * loud;
         if vol < 0.02 {
             continue;
         }
-        // Sound travels in sim time; the game runs at `speed`.
-        let delay = d / SOUND_MPS / speed;
-        state.pending.push((delay, b.kind == Arm::Artillery, vol));
+        state.pending.push((d / SOUND_MPS / speed, kind, vol));
     }
-    state.heard_to = sim.tick;
+    for m in &fire.strikes {
+        let (kind, reach, loud) = match m.kind {
+            rl_sim::ImpactKind::Graze => (Kind::Crump, 2500.0, 1.1),
+            rl_sim::ImpactKind::Bounce => (Kind::Crump, 1500.0, 0.6),
+            rl_sim::ImpactKind::Canister => (Kind::Scatter, 1200.0, 0.5),
+            _ => continue,
+        };
+        let d = at(m.at).distance(cam);
+        let vol = fall(d, reach) * loud;
+        if vol < 0.02 {
+            continue;
+        }
+        // Heard once the ball has struck, then late by the distance.
+        let flight = (m.lands - now).max(0.0);
+        state.pending.push(((flight + d / SOUND_MPS) / speed, kind, vol));
+    }
     let dt = time.delta_secs();
     let mut due = Vec::new();
-    state.pending.retain_mut(|(left, guns, vol)| {
+    state.pending.retain_mut(|(left, kind, vol)| {
         *left -= dt;
         if *left <= 0.0 {
-            due.push((*guns, *vol));
+            due.push((*kind, *vol));
             false
         } else {
             true
@@ -359,17 +510,16 @@ fn shots(
     // Loudest first; drop what the voices cannot carry.
     due.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut free = MAX_VOICES.saturating_sub(voices.iter().count());
-    for (guns, vol) in due {
+    for (kind, vol) in due {
         if free == 0 || state.muted || s.paused {
             break;
         }
         free -= 1;
         state.next += 1;
-        let clip = if guns { sounds.cannons[state.next % sounds.cannons.len()].clone() } else { sounds.volleys[state.next % sounds.volleys.len()].clone() };
         let rate = 0.92 + (state.next % 7) as f32 * 0.025;
         commands.spawn((
-            AudioPlayer(clip),
-            PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(vol * if guns { 1.0 } else { 0.7 }), speed: rate, ..default() },
+            AudioPlayer(sounds.clip(kind, state.next)),
+            PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(vol), speed: rate, ..default() },
             Voice,
         ));
     }
@@ -431,8 +581,11 @@ mod tests {
     fn clips_are_sound() {
         for (name, v, len) in [
             ("musket", musket(3), 0.45),
-            ("volley", volley(3), 1.8),
-            ("cannon", cannon(3), 2.4),
+            ("scatter", scatter(3), 1.3),
+            ("rank", rank_volley(3), 1.9),
+            ("volley", volley(3), 2.6),
+            ("cannon", cannon(3), 3.4),
+            ("crump", crump(3), 1.6),
             ("drums", drums(), 2.0),
             ("field", field(true), 8.0),
             ("thunder", thunder(3), 5.5),
@@ -453,7 +606,16 @@ mod tests {
     fn dump_clips_when_asked() {
         let Ok(dir) = std::env::var("RIDGELINE_DUMP_SOUNDS") else { return };
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, v) in [("volley", volley(11)), ("cannon", cannon(31)), ("drums", drums()), ("field_day", field(true))] {
+        for (name, v) in [
+            ("musket", musket(3)),
+            ("scatter", scatter(51)),
+            ("rank", rank_volley(71)),
+            ("volley", volley(11)),
+            ("cannon", cannon(31)),
+            ("crump", crump(91)),
+            ("drums", drums()),
+            ("field_day", field(true)),
+        ] {
             let mut b = Vec::new();
             let data = (v.len() * 2) as u32;
             b.extend_from_slice(b"RIFF");

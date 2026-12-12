@@ -88,6 +88,7 @@ impl Sim {
                         }
                 }
                 scare += balls;
+                self.impact(crate::ImpactKind::Canister, muzzle, aim);
             } else {
                 self.shots[self.bns[i].side.idx()] += 1;
                 self.round_shot(i, muzzle, aim, downed);
@@ -112,7 +113,11 @@ impl Sim {
         let dir = (to.norm() + to.norm().perp().scale(gauss(&mut self.fire_rng) * fx(6, 1000))).norm();
         let graze = (range - fxi(30) + range * gauss(&mut self.fire_rng) * fx(5, 100)).max(fxi(40));
         let z0 = self.world.height_at(muzzle) + ONE;
-        let path = self.ball_path(muzzle, dir, z0, graze);
+        let (path, grazes) = self.ball_flight(muzzle, dir, z0, graze);
+        for (n, &g) in grazes.iter().enumerate() {
+            let kind = if n == 0 { crate::ImpactKind::Graze } else { crate::ImpactKind::Bounce };
+            self.impact(kind, muzzle, muzzle + dir.scale(fxi(g)));
+        }
         let len = fxi(path.len() as i64);
         let perp = dir.perp();
         // Every enemy whose body the ball's path passes through, nearest first.
@@ -144,12 +149,21 @@ impl Sim {
         // Each man struck takes energy from the ball: it stops after about eight.
         for (_, j) in struck.into_iter().take(8) {
             downed.push(j as u32);
+            let at = self.soldiers.pos[j];
+            self.impact(crate::ImpactKind::Hit, muzzle, at);
         }
     }
 
     /// Absolute ball height at each metre along `dir` from `from`: a flat arc
     /// to the first graze, then ricochet hops on hard ground, or burial in soft.
     pub fn ball_path(&self, from: V2, dir: V2, z0: Fx, graze: Fx) -> Vec<Fx> {
+        self.ball_flight(from, dir, z0, graze).0
+    }
+
+    /// [`Sim::ball_path`], with the distances (metres) where the ball struck
+    /// the ground: its first graze, then each ricochet.
+    pub fn ball_flight(&self, from: V2, dir: V2, z0: Fx, graze: Fx) -> (Vec<Fx>, Vec<i64>) {
+        let mut grazes = Vec::new();
         let max = ROUND_SHOT_RANGE as usize + 300;
         let mut out = Vec::with_capacity(max);
         let g = graze.to_num::<i64>().max(1);
@@ -167,6 +181,7 @@ impl Sim {
             out.push(z);
             d += 1;
         }
+        grazes.push(d);
         // Ricochets: hops of falling length and height while the ground is hard.
         let mut hop = (fxi(d) / fxi(2)).clamp(fxi(40), fxi(220));
         loop {
@@ -182,6 +197,7 @@ impl Sim {
                 out.push(ground + h * fxi(4) * t * (ONE - t));
             }
             d += l;
+            grazes.push(d);
             hop *= fx(6, 10);
         }
         // The spent ball rolls a little way, low enough to break legs.
@@ -191,7 +207,8 @@ impl Sim {
             }
         }
         out.truncate(max);
-        out
+        grazes.retain(|&g| (g as usize) < max);
+        (out, grazes)
     }
 }
 
