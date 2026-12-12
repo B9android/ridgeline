@@ -187,17 +187,18 @@ fn a_campaign_is_dressed_and_its_officers_have_traits() {
 /// M7 exit test: a 10-day campaign completes headless and deterministically
 /// on any seed (here, three).
 #[test]
-#[ignore = "three 10-day campaigns run twice: an hour or more; run with --release -- --ignored"]
+#[ignore = "three 10-day campaigns run twice, all six at once on every core: 20 minutes or more; run with --release -- --ignored"]
 fn a_ten_day_campaign_completes_deterministically_on_any_seed() {
-    for seed in [7u64, 1809, 424_242] {
-        let w = Arc::new(World::generate(WorldParams { seed, size_m: 12_288, spacing_m: 16 }));
-        let go = || {
-            let mut sim = scenario::campaign(w.clone(), [rl_sim::campaign::Path::Shock, rl_sim::campaign::Path::Guns], 1);
-            while sim.tick < 10 * 24 * rl_sim::campaign::HOUR {
-                sim.step();
-            }
-            sim.hash()
-        };
-        assert_eq!(go(), go(), "seed {seed}");
+    // Six independent runs (three seeds, twice each) in parallel: the same
+    // check as running them one after another, in a third of the time.
+    let jobs: Vec<(u64, u8)> = [7u64, 1809, 424_242].iter().flat_map(|&s| [(s, 0), (s, 1)]).collect();
+    let hashes = rl_sim::testkit::par_map(&jobs, |&(seed, _)| {
+        let w = rl_sim::testkit::world(seed, 12_288);
+        let mut sim = scenario::campaign(w, [rl_sim::campaign::Path::Shock, rl_sim::campaign::Path::Guns], 1);
+        rl_sim::testkit::run_to(&mut sim, 10 * 24 * rl_sim::campaign::HOUR);
+        sim.hash()
+    });
+    for (pair, seed) in hashes.chunks(2).zip([7u64, 1809, 424_242]) {
+        assert_eq!(pair[0], pair[1], "seed {seed}");
     }
 }
