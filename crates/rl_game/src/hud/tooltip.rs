@@ -1,8 +1,18 @@
 //! One tooltip that follows the cursor: the [`Tip`] of the HUD element under
 //! it (after a short pause), or, over the field, the unit or town there.
+//!
+//! When what is under the cursor has a handbook entry (a [`Lore`] up the
+//! tree, or the unit's formation or arm, or a town), the tip adds the entry's
+//! line in italic and says F1 opens its page; [`HoveredLore`] tells the book.
 
 use super::{HudFonts, HudPointer, Tip, roster::unit_tip, set_text, show, theme::*};
-use crate::{AppState, GameSet, Origin, camera::cursor_ground, input::PLAYER, sim_bridge::SimRes};
+use crate::{
+    AppState, GameSet, Origin,
+    camera::cursor_ground,
+    handbook::{self, HoveredLore, Lore},
+    input::PLAYER,
+    sim_bridge::SimRes,
+};
 use bevy::{
     picking::{hover::HoverMap, pointer::PointerId},
     prelude::*,
@@ -17,6 +27,12 @@ pub fn plugin(app: &mut App) {
 struct Tooltip;
 #[derive(Component)]
 struct TooltipText;
+/// The handbook's line, in italic.
+#[derive(Component)]
+struct TooltipLore;
+/// "F1: ..." beneath it.
+#[derive(Component)]
+struct TooltipHint;
 
 /// Seconds the pointer rests on a HUD element before its tip shows.
 const DELAY: f32 = 0.35;
@@ -28,18 +44,40 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
             max_width: px(360),
             padding: UiRect::axes(px(9), px(5)),
             display: Display::None,
+            flex_direction: FlexDirection::Column,
             ..default()
         }),
         Tooltip,
         GlobalZIndex(1000),
         Pickable::IGNORE,
-        children![(label(&fonts.body, "", 14.0, INK), TooltipText, Pickable::IGNORE)],
+        children![
+            (label(&fonts.body, "", 14.0, INK), TooltipText, Pickable::IGNORE),
+            (
+                Text::new(""),
+                TextFont { style: bevy::text::FontStyle::Italic, ..font(&fonts.body, 14.0) },
+                TextColor(INK_SOFT),
+                Node { margin: UiRect::top(px(3)), ..default() },
+                TooltipLore,
+                Pickable::IGNORE,
+            ),
+            (label(&fonts.title, "", 11.0, INK_FAINT), Node { margin: UiRect::top(px(2)), ..default() }, TooltipHint, Pickable::IGNORE),
+        ],
     ));
 }
 
 /// What the field shows under the cursor: a unit (ours in full, the enemy
-/// as it looks from here), or a town.
-fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<String> {
+/// as it looks from here), or a town; and the handbook entry for it (foot by
+/// formation, horse and guns by arm, towns).
+fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<(String, Option<&'static str>)> {
+    let lore = |b: &rl_sim::Battalion| {
+        Some(if b.morale == Morale::Routing {
+            "morale"
+        } else if b.kind == rl_sim::Arm::Infantry {
+            handbook::formation_key(b.formation)
+        } else {
+            handbook::arm_key(b.kind)
+        })
+    };
     let p = Vec2::new(x, y);
     let unit = sim
         .bns
@@ -54,11 +92,11 @@ fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<String> {
         .map(|(b, ..)| b);
     if let Some(b) = unit {
         if b.side == PLAYER {
-            return Some(unit_tip(sim, b));
+            return Some((unit_tip(sim, b), lore(b)));
         }
         let men = (b.alive + 25) / 50 * 50;
         let state = if b.morale == Morale::Routing { ", running" } else { "" };
-        return Some(format!("{}\nThe enemy: about {men} {} in {}{state}", b.name, arm_name(b.kind).to_lowercase(), b.formation.name()));
+        return Some((format!("{}\nThe enemy: about {men} {} in {}{state}", b.name, arm_name(b.kind).to_lowercase(), b.formation.name()), lore(b)));
     }
     let c = sim.campaign.as_ref()?;
     let t = c.towns.iter().find(|t| Vec2::from(t.pos.to_f32()).distance(p) < 160.0)?;
@@ -72,15 +110,19 @@ fn field_tip(sim: &Sim, x: f32, y: f32) -> Option<String> {
     if let Some((b, side, left)) = t.works {
         out += &format!("\nThe {} are building a {} ({left} h left)", side_name(side), b.name());
     }
+    let mut key = "towns";
     if let Some((side, h)) = t.siege {
         out += &format!("\nBesieged by the {} for {h} h", side_name(side));
+        key = "sieges";
     }
-    Some(out)
+    Some((out, Some(key)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     hover: Res<HoverMap>,
     tips: Query<&Tip>,
+    lores: Query<&Lore>,
     parents: Query<&ChildOf>,
     hp: Res<HudPointer>,
     s: Res<SimRes>,
@@ -89,7 +131,8 @@ fn update(
     windows: Query<&Window>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut tooltip: Query<(&mut Node, &ComputedNode), With<Tooltip>>,
-    mut text: Query<&mut Text, With<TooltipText>>,
+    mut texts: Query<(&mut Text, &mut Node, Has<TooltipText>, Has<TooltipLore>), (Without<Tooltip>, Or<(With<TooltipText>, With<TooltipLore>, With<TooltipHint>)>)>,
+    mut hovered: ResMut<HoveredLore>,
     mut rest: Local<(Option<Entity>, f32)>,
 ) {
     let Ok((mut node, computed)) = tooltip.single_mut() else {
@@ -98,41 +141,75 @@ fn update(
     let Ok(win) = windows.single() else { return };
     let Some(cursor) = win.cursor_position() else {
         show(&mut node, false);
+        hovered.0 = None;
         return;
     };
-    // The nearest tip up the tree from anything under the pointer.
+    // The nearest tip and handbook entry up the tree from anything under
+    // the pointer (an element with only an entry shows the entry).
     let hud = hover.get(&PointerId::Mouse).and_then(|hits| {
         hits.keys().find_map(|&e| {
+            let (mut tip, mut lore, mut owner) = (None, None, None);
             let mut at = Some(e);
             while let Some(x) = at {
-                if let Ok(t) = tips.get(x)
+                if tip.is_none()
+                    && let Ok(t) = tips.get(x)
                     && !t.0.is_empty()
                 {
-                    return Some((x, t.0.clone()));
+                    tip = Some(t.0.clone());
+                    owner = owner.or(Some(x));
+                }
+                if lore.is_none()
+                    && let Ok(l) = lores.get(x)
+                {
+                    lore = Some(l.0);
+                    owner = owner.or(Some(x));
+                }
+                if tip.is_some() && lore.is_some() {
+                    break;
                 }
                 at = parents.get(x).ok().map(|p| p.parent());
             }
-            None
+            let owner = owner?;
+            let tip = tip.or_else(|| lore.and_then(handbook::entry).map(|e| e.title.to_string()))?;
+            Some((owner, tip, lore))
         })
     });
     let now = time.elapsed_secs();
-    let tip = if let Some((e, t)) = hud {
+    let tip = if let Some((e, t, lore)) = hud {
         if rest.0 != Some(e) {
             *rest = (Some(e), now);
         }
-        (now - rest.1 >= DELAY).then_some(t)
+        // F1 works at once; the tip waits for the pointer to rest.
+        hovered.0 = lore;
+        (now - rest.1 >= DELAY).then_some((t, lore))
     } else {
         rest.0 = None;
         if hp.over_ui || hp.targeting.is_some() {
+            hovered.0 = None;
             None
         } else {
-            cursor_ground(&windows, &cams, &s.sim.world, &origin).and_then(|(x, y)| field_tip(&s.sim, x, y))
+            let t = cursor_ground(&windows, &cams, &s.sim.world, &origin).and_then(|(x, y)| field_tip(&s.sim, x, y));
+            hovered.0 = t.as_ref().and_then(|t| t.1);
+            t
         }
     };
     show(&mut node, tip.is_some());
-    let Some(tip) = tip else { return };
-    if let Ok(mut t) = text.single_mut() {
-        set_text(&mut t, &tip);
+    let Some((tip, lore)) = tip else { return };
+    let entry = lore.and_then(handbook::entry);
+    // The entry's line, unless the tip already says it.
+    let line = entry.map_or("", |e| e.tip);
+    let line = if tip.contains(line) { "" } else { line };
+    let hint = entry.map_or(String::new(), |e| format!("F1: the handbook, \u{201c}{}\u{201d}", e.title));
+    for (mut t, mut n, main, is_lore) in &mut texts {
+        let v = if main {
+            tip.as_str()
+        } else if is_lore {
+            line
+        } else {
+            hint.as_str()
+        };
+        set_text(&mut t, v);
+        show(&mut n, !v.is_empty());
     }
     // Beside the cursor, flipped to stay on screen.
     let size = computed.size() * computed.inverse_scale_factor();

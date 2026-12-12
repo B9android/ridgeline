@@ -95,7 +95,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                 });
                 divider(row);
                 section(row, |s| {
-                    s.spawn((label(&f.title, "", 20.0, INK), Slot::Speed));
+                    s.spawn((label(&f.title, "", 20.0, INK), Slot::Speed, crate::handbook::Lore("time")));
                     s.spawn((label(&f.body, "", 12.0, INK_SOFT), Slot::Pace));
                     s.spawn(Node { flex_direction: FlexDirection::Row, margin: UiRect::top(px(3)), ..default() }).with_children(|b| {
                         small_button(b, f, "slower", KeyCode::Minus, "Halve the pace of time (-)", None);
@@ -118,6 +118,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                             r.spawn((
                                 label(&f.body, "", 14.0, INK),
                                 Slot::Men(side),
+                                crate::handbook::Lore("will"),
                                 Node { margin: UiRect::left(px(8)), min_width: px(100), ..default() },
                             ));
                         });
@@ -135,6 +136,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     },
                     Tip::default(),
                     Slot::SkyTip,
+                    crate::handbook::Lore("weather"),
                 ))
                 .with_children(|s| {
                     s.spawn((label(&f.title, "", 20.0, INK), Slot::Sky));
@@ -143,8 +145,8 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                 });
                 divider(row);
                 section(row, |s| {
-                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Wind));
-                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Smoke));
+                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Wind, crate::handbook::Lore("smoke")));
+                    s.spawn((label(&f.body, "", 14.0, INK), Slot::Smoke, crate::handbook::Lore("smoke")));
                     s.spawn((label(&f.body, "", 12.0, INK_SOFT), Slot::View));
                 });
             });
@@ -154,7 +156,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
             ))
             .with_children(|r| {
                 r.spawn(rule());
-                r.spawn((label(&f.body, "", 14.0, INK), Slot::Purse, Tip::default()));
+                r.spawn((label(&f.body, "", 14.0, INK), Slot::Purse, Tip::default(), crate::handbook::Lore("towns")));
             });
         });
 }

@@ -77,6 +77,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>, s: Res<SimRes>, mut image
                 Node { width: px(SIZE), height: px(SIZE), margin: UiRect::top(px(3)), border: UiRect::all(px(1)), ..default() },
                 BorderColor::all(RULE),
                 MapImage,
+                crate::handbook::Lore("reports"),
                 Tip("Click or drag to look there.\nBlue: our units (gold, selected). Red: the enemy as last reported.\nSquares: towns. Gilt: what the camera sees.".into()),
             ));
         });

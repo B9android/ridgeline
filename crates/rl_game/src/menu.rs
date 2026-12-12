@@ -144,6 +144,8 @@ enum Act {
     Begin,
     Load(usize),
     Scroll(i32),
+    /// Open the handbook.
+    Handbook,
 }
 
 #[derive(Component)]
@@ -370,6 +372,15 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
     button_with(
         p,
         &f.title,
+        "The Handbook",
+        24.0,
+        PaperButton::default(),
+        col.clone(),
+        Act::Handbook,
+    );
+    button_with(
+        p,
+        &f.title,
         "Quit",
         24.0,
         PaperButton::default(),
@@ -383,7 +394,7 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
     p.spawn(rule());
     p.spawn(label(
         &f.body,
-        "In the field: F1 shows the keys, Esc opens this book of orders again (save, load, quit). On campaign, C opens the map and N the army.",
+        "F1 opens the handbook anywhere: the arms, drill and manner of war in 1809, and the keys. In the field, Esc opens this book of orders again (save, load, quit). On campaign, C opens the map and N the army.",
         14.0,
         INK_SOFT,
     ));
@@ -688,6 +699,7 @@ fn on_click(
     mut launch: ResMut<Launch>,
     mut next: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
+    mut handbook: ResMut<crate::hud::screens::HelpOpen>,
 ) {
     let Ok((&act, state)) = acts.get(click.entity) else {
         return;
@@ -724,6 +736,7 @@ fn on_click(
         Act::Quit => {
             exit.write(AppExit::Success);
         }
+        Act::Handbook => handbook.0 = true,
         Act::SeedStep(d) => m.seed = (m.seed as i64 + d).max(1) as u64,
         Act::SeedRandom => m.seed = random_seed(),
         Act::Size(i) => m.size = i,

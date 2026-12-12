@@ -210,7 +210,7 @@ fn sync(
                 button_with(
                     p,
                     &f.body,
-                    "Orders and keys (F1)",
+                    "The handbook (F1)",
                     16.0,
                     PaperButton::default(),
                     wide.clone(),

@@ -27,6 +27,7 @@ mod camera;
 mod capture;
 mod command_ui;
 mod effects;
+mod handbook;
 mod hud;
 mod input;
 mod landmarks;
@@ -107,6 +108,8 @@ pub struct Launch {
     pub corps: u32,
     /// M10: open a sheet at the start (`--sheet army|map`), for screenshots.
     pub sheet: Option<String>,
+    /// Open the handbook at start at this entry (or spread number), for screenshots.
+    pub handbook: Option<String>,
     /// M7: fight the order of battle in this file (`--oob file`).
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
@@ -148,6 +151,7 @@ impl Launch {
             divisions: get("--divisions").and_then(|s| s.parse().ok()).unwrap_or(2),
             corps: get("--corps").and_then(|s| s.parse().ok()).unwrap_or(1),
             sheet: get("--sheet"),
+            handbook: get("--handbook"),
             oob: get("--oob"),
             replay: get("--replay"),
         }

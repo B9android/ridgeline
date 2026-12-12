@@ -305,6 +305,7 @@ fn build(
                             BorderColor::all(INK_SOFT),
                             PaperButton { on: false, disabled: !can_dress },
                             Act::Coat(b.id),
+                            crate::handbook::Lore("coats"),
                             Tip(match coat {
                                 Some(c) => format!("{} coat. Click for another colour: it changes how far off the regiment is seen and how fast it rallies.", rl_sim::custom::colour_name(c)),
                                 None => "Undressed".into(),
@@ -322,7 +323,7 @@ fn build(
                                     12.0,
                                     PaperButton { on: l.forced[i], disabled: false },
                                     Node::default(),
-                                    (Act::Forced(b.id), Tip("Forced march: half as fast again, but 2% an hour fall out on the road and the rest arrive tired".into())),
+                                    (Act::Forced(b.id), crate::handbook::Lore("forced_march"), Tip("Forced march: half as fast again, but 2% an hour fall out on the road and the rest arrive tired".into())),
                                 );
                                 let days = l.bread[i].to_num::<f32>();
                                 let shoes = (l.shoes[i].to_num::<f32>() * 100.0) as i32;
@@ -333,7 +334,7 @@ fn build(
                                     12.0,
                                     PaperButton { on: days > 1.5, disabled: false },
                                     Node::default(),
-                                    (Act::Bread(b.id), Tip(format!("Bread in the packs: {days:.1} days. Click to issue four days' (needs a depot, a town or the train near). Shoes {shoes}%."))),
+                                    (Act::Bread(b.id), crate::handbook::Lore("bread_shoes"), Tip(format!("Bread in the packs: {days:.1} days. Click to issue four days' (needs a depot, a town or the train near). Shoes {shoes}%."))),
                                 );
                             });
                         } else {
@@ -384,7 +385,7 @@ fn build(
                                             13.0,
                                             PaperButton::default(),
                                             Node::default(),
-                                            (Act::Followers(k as u32), Tip("Camp followers slow the train, but the men fed from it recover faster in camp".into())),
+                                            (Act::Followers(k as u32), crate::handbook::Lore("train"), Tip("Camp followers slow the train, but the men fed from it recover faster in camp".into())),
                                         );
                                     }
                                 }
@@ -415,7 +416,7 @@ fn build(
                                     14.0,
                                     PaperButton { on: false, disabled: !can },
                                     Node { flex_grow: 1.0, flex_basis: px(0), ..default() },
-                                    (Act::Raise(arm), Tip(if can { "Raised men are raw: drill them in camp".into() } else { "Not enough recruits or coin".into() })),
+                                    (Act::Raise(arm), crate::handbook::Lore("raising"), Tip(if can { "Raised men are raw: drill them in camp".into() } else { "Not enough recruits or coin".into() })),
                                 );
                             }
                         });

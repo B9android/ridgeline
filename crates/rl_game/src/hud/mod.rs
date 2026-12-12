@@ -15,13 +15,15 @@
 //! - `tooltip`: what is under the cursor, on the HUD or on the field.
 //! - `doctrine`: the doctrine tree (Y) and a town's works (P), as sheets.
 //! - `outcome`: the victory or defeat sheet.
-//! - `help`: the keys (F1).
+//! - `help`: the tab that opens the handbook (F1).
+//! - `book`: the handbook, a period book with turning leaves, keys and all.
 //!
 //! The HUD only reads the sim. Its buttons act by pressing the same keys the
 //! player would (so there is one code path per order), or by writing the
 //! same [`crate::sim_bridge::Order`] messages.
 
 mod army;
+mod book;
 mod campaign_map;
 mod card;
 mod dispatches;
@@ -66,7 +68,7 @@ impl Plugin for HudPlugin {
                 outcome::plugin,
                 help::plugin,
             ))
-            .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin));
+            .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin, book::plugin));
     }
 }
 

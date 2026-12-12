@@ -94,6 +94,22 @@ fn order_buttons() -> Vec<(&'static str, &'static str, Action, &'static str, &'s
     ]
 }
 
+/// The handbook entry an order button explains.
+fn order_lore(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Line" => "line",
+        "Column" => "column",
+        "Square" => "square",
+        "March" => "couriers",
+        "Attack" => "officers",
+        "Hold" | "Works" => "works",
+        "Charge" => "shock",
+        "Guns" => "guns",
+        "By road" => "road",
+        _ => return None,
+    })
+}
+
 fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
     let f = &*fonts;
     commands
@@ -134,8 +150,11 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(16), ..default() }).with_children(|body| {
                         body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(3), ..default() }).with_children(|g| {
                             for (i, name) in GAUGES.iter().enumerate() {
-                                g.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() })
-                                    .with_children(|r| {
+                                let mut row = g.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() });
+                                if let Some(k) = [None, Some("order"), Some("resolve")][i] {
+                                    row.insert(crate::handbook::Lore(k));
+                                }
+                                row.with_children(|r| {
                                         r.spawn((Node { width: px(58), ..default() }, children![label(&f.body, *name, 13.0, INK_SOFT)]));
                                         gauge(r, px(170), 8.0, GOOD, Part::Fill(i));
                                         r.spawn((label(&f.body, "", 13.0, INK), Part::Value(i), Node { width: px(70), ..default() }));
@@ -175,6 +194,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                                     Tip(tip.into()),
                                     Hoverable,
                                 ))
+                                .insert_if(crate::handbook::Lore(order_lore(name).unwrap_or("")), || order_lore(name).is_some())
                                 .with_children(|b| {
                                     b.spawn(label(&f.body, name, 14.0, INK));
                                     b.spawn(label(&f.title, cap, 11.0, INK_SOFT));

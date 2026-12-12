@@ -170,6 +170,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                                             DocCard(ix),
                                             Hoverable,
                                             Tip(effects_tip(d)),
+                                            crate::handbook::Lore("doctrine"),
                                             Node {
                                                 flex_direction: FlexDirection::Column,
                                                 padding: UiRect::all(px(6)),

@@ -44,7 +44,7 @@ pub enum Screen {
     Map,
 }
 
-/// The keys card (F1) is open.
+/// The handbook (F1) is open.
 #[derive(Resource, Default)]
 pub struct HelpOpen(pub bool);
 
@@ -122,8 +122,8 @@ pub fn keys(
 pub struct Typing(pub Option<u32>);
 
 /// Stop the clock while a sheet is open; on closing, put it back as it was.
-fn hold_clock(screen: Res<Screen>, mut s: ResMut<SimRes>, mut was: Local<Option<bool>>) {
-    let open = *screen != Screen::None;
+fn hold_clock(screen: Res<Screen>, help: Res<HelpOpen>, mut s: ResMut<SimRes>, mut was: Local<Option<bool>>) {
+    let open = *screen != Screen::None || help.0;
     match (open, *was) {
         (true, None) => {
             *was = Some(s.paused);

@@ -229,6 +229,7 @@ fn sync(
                         },
                         Act::Town(i as u32),
                         Tip(tip),
+                        crate::handbook::Lore("towns"),
                     ))
                     .with_children(|l| {
                         l.spawn((
