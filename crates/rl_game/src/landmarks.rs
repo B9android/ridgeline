@@ -73,6 +73,14 @@ pub fn spawn_landmarks(
     for f in &world.forts {
         fort(chunks.at(f.x as f32, f.y as f32), world, origin, f);
     }
+    // history: piers and the boats tied up at them; standing stones, holy
+    // wells and battle memorials.
+    for (i, h) in world.harbours.iter().enumerate() {
+        harbour(chunks.at(h.x as f32, h.y as f32), world, origin, h, i as u64);
+    }
+    for (i, f) in world.features.iter().enumerate() {
+        feature_mark(chunks.at(f.x as f32, f.y as f32), world, origin, f, i as u64);
+    }
     chunks.spawn(commands, meshes, mat);
     let mut herds = Chunks::default();
     for (i, h) in world.herds.iter().enumerate() {
@@ -492,5 +500,105 @@ fn herd(mb: &mut MeshBuilder, world: &World, origin: &Origin, h: &rl_world::Herd
                 mb.cuboid(&t, Vec3::new(0.7, 1.35, 0.0), Vec3::new(0.12, 0.3, 0.1), c);
             }
         }
+    }
+}
+
+/// A pier from the shore to the pier head, with boats moored along it.
+fn harbour(mb: &mut MeshBuilder, world: &World, origin: &Origin, h: &rl_world::Harbour, id: u64) {
+    use rl_world::HarbourKind;
+    let (sx, sy, ex, ey) = (h.sx as f32, h.sy as f32, h.x as f32, h.y as f32);
+    let len = ((ex - sx).powi(2) + (ey - sy).powi(2)).sqrt().max(6.0);
+    let dir = Vec3::new(ex - sx, 0.0, -(ey - sy)).normalize_or(Vec3::X);
+    let (mx, my) = ((sx + ex) / 2.0, (sy + ey) / 2.0);
+    let stone = h.kind == HarbourKind::Port;
+    let deck = world.height_f32(sx, sy).max(0.0) + if stone { 1.6 } else { 1.1 };
+    let t = Transform::from_translation(to3(origin, mx, my, deck)).with_rotation(Quat::from_rotation_arc(Vec3::X, dir));
+    let hw = match h.kind {
+        HarbourKind::Port => 5.0,
+        HarbourKind::Quay => 3.0,
+        HarbourKind::Cove => 1.2,
+    };
+    let half = len / 2.0 + 4.0;
+    if stone {
+        // A stone mole down to the sea bed.
+        let depth = h.depth_cm as f32 / 100.0 + deck + 1.0;
+        mb.cuboid(&t, Vec3::new(0.0, -depth / 2.0, 0.0), Vec3::new(half, depth / 2.0, hw), rgb(150, 142, 128));
+        mb.cuboid(&t, Vec3::new(0.0, 0.05, 0.0), Vec3::new(half, 0.06, hw * 0.9), rgb(168, 160, 142));
+    } else {
+        mb.cuboid(&t, Vec3::new(0.0, 0.0, 0.0), Vec3::new(half, 0.15, hw), rgb(112, 84, 58));
+        let n = (len / 5.0) as i32;
+        for k in 0..=n {
+            let x = -half + k as f32 * 5.0;
+            for z in [-hw, hw] {
+                mb.cuboid(&t, Vec3::new(x, -2.5, z), Vec3::new(0.18, 2.6, 0.18), rgb(84, 64, 46));
+            }
+        }
+    }
+    // Boats alongside: hulls with a mast, a few sizes.
+    let r = mix64(world.params.seed ^ id.wrapping_mul(0xB0A7));
+    for b in 0..h.berths.min(6) as u32 {
+        let side = if b % 2 == 0 { 1.0 } else { -1.0 };
+        let along = half - 6.0 - (b / 2) as f32 * 11.0;
+        if along < -half {
+            break;
+        }
+        let big = stone && b < 2;
+        let (bl, bw, mast) = if big { (9.0, 2.4, 11.0) } else { (3.6 + ((r >> (b * 3)) % 3) as f32, 1.1, 4.5) };
+        let c = Vec3::new(along, -deck + 0.35 + world.height_f32(mx, my).min(0.0) * 0.0, side * (hw + bw + 0.4));
+        let hull = [rgb(70, 52, 38), rgb(40, 52, 70), rgb(110, 40, 34), rgb(60, 70, 54)][((r >> (b * 5)) % 4) as usize];
+        mb.cuboid(&t, c, Vec3::new(bl / 2.0, 0.45, bw / 2.0), hull);
+        mb.cuboid(&t, c + Vec3::new(bl / 2.0 + 0.6, 0.15, 0.0), Vec3::new(0.7, 0.3, bw / 3.0), hull);
+        mb.cuboid(&t, c + Vec3::new(0.0, 0.5, 0.0), Vec3::new(bl / 2.0 - 0.3, 0.06, bw / 2.0 - 0.15), rgb(150, 120, 84));
+        mb.cuboid(&t, c + Vec3::new(0.0, mast / 2.0 + 0.5, 0.0), Vec3::new(0.09, mast / 2.0, 0.09), rgb(90, 70, 50));
+        if big {
+            mb.cuboid(&t, c + Vec3::new(1.0, mast * 0.8, 0.0), Vec3::new(0.06, 0.06, 2.6), rgb(90, 70, 50));
+        }
+    }
+}
+
+/// The marks on the ground of the named landmarks.
+fn feature_mark(mb: &mut MeshBuilder, world: &World, origin: &Origin, f: &rl_world::Feature, id: u64) {
+    use rl_world::FeatureKind;
+    let (x, y) = (f.x as f32, f.y as f32);
+    let ground = |x: f32, y: f32| world.height_f32(x, y);
+    let r = mix64(world.params.seed ^ id.wrapping_mul(0x57_0E5));
+    let grey = rgb(150, 148, 140);
+    match f.kind {
+        FeatureKind::Stones => {
+            // A ring of uprights, one fallen, and a tall king stone outside.
+            let n = 9 + (r % 5) as i32;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * TAU;
+                let (px, py) = (x + a.cos() * 9.0, y + a.sin() * 9.0);
+                let h = 1.4 + ((r >> k) % 4) as f32 * 0.4;
+                let t = Transform::from_translation(to3(origin, px, py, ground(px, py))).with_rotation(Quat::from_rotation_y(-a));
+                if k == 2 {
+                    mb.cuboid(&t, Vec3::new(0.0, 0.3, 0.0), Vec3::new(h / 2.0, 0.3, 0.4), grey);
+                } else {
+                    mb.cuboid(&t, Vec3::new(0.0, h / 2.0, 0.0), Vec3::new(0.35, h / 2.0, 0.55), grey);
+                }
+            }
+            let (kx, ky) = (x + 15.0, y + 4.0);
+            let t = Transform::from_translation(to3(origin, kx, ky, ground(kx, ky)));
+            mb.cuboid(&t, Vec3::new(0.0, 1.6, 0.0), Vec3::new(0.5, 1.6, 0.7), grey);
+        }
+        FeatureKind::Well => {
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cone(t.translation, 1.3, 0.8, 8, 0.0, grey);
+            mb.cuboid(&t, Vec3::new(0.0, 1.4, 0.0), Vec3::new(0.08, 0.8, 1.2), rgb(96, 74, 52));
+        }
+        FeatureKind::Battlefield => {
+            // A memorial obelisk on the field.
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cuboid(&t, Vec3::new(0.0, 0.4, 0.0), Vec3::new(1.2, 0.4, 1.2), grey);
+            mb.cuboid(&t, Vec3::new(0.0, 2.6, 0.0), Vec3::new(0.45, 1.8, 0.45), rgb(196, 190, 176));
+            mb.cone(t.translation + Vec3::Y * 4.4, 0.6, 0.8, 4, FRAC_PI_4, rgb(196, 190, 176));
+        }
+        FeatureKind::Peak => {
+            // A summit cairn.
+            let t = Transform::from_translation(to3(origin, x, y, ground(x, y)));
+            mb.cone(t.translation, 1.6, 2.0, 6, 0.0, grey);
+        }
+        _ => {}
     }
 }

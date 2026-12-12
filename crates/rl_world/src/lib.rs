@@ -48,10 +48,12 @@ mod hydro;
 mod land;
 mod names;
 mod noise;
+pub mod regions;
 mod query;
 mod roads;
 mod settle;
 mod shape;
+pub mod ways;
 
 pub use climate::{Biome, Climate};
 pub use settings::{GenSettings, PRESETS, SLIDERS, Slider};
@@ -59,6 +61,8 @@ pub use geology::{Deposit, Mineral, Rock};
 pub use harbours::{Harbour, HarbourKind};
 pub use history::History;
 pub use query::Conditions;
+pub use regions::{Feature, FeatureKind, Region, RegionKind};
+pub use ways::{Surface, Way, WayKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -394,6 +398,20 @@ pub struct World {
     pub harbours: Vec<Harbour>,
     /// Sea lanes between harbours (and out to the open sea), metres.
     pub sea_lanes: Vec<Vec<V2>>,
+    /// Political, physical and climate regions (see `regions`).
+    pub regions: Vec<Region>,
+    /// Named features and landmarks: peaks, rivers, bays, stones, battlefields.
+    pub features: Vec<Feature>,
+    /// Region ids on the `regions::REGION_CELL_M` grid (0 = none).
+    pub(crate) province_id: Vec<u8>,
+    pub(crate) landform_id: Vec<u16>,
+    pub(crate) climate_id: Vec<u16>,
+    /// The road hierarchy: every road, track, street, path and trail.
+    pub ways: Vec<Way>,
+    /// Settlements at either end of each of `roads`.
+    pub(crate) road_ends: Vec<(u16, u16)>,
+    /// `tracks[..old_way_count]` are paths to castles, abbeys and ruins.
+    pub(crate) old_way_count: usize,
     /// Building index: `bgrid_start[c]..bgrid_start[c + 1]` into `bgrid_ids`
     /// for 64 m cell `c`.
     pub(crate) bgrid_n: usize,
@@ -448,6 +466,14 @@ impl World {
             history: History::default(),
             harbours: Vec::new(),
             sea_lanes: Vec::new(),
+            regions: Vec::new(),
+            features: Vec::new(),
+            province_id: Vec::new(),
+            landform_id: Vec::new(),
+            climate_id: Vec::new(),
+            ways: Vec::new(),
+            road_ends: Vec::new(),
+            old_way_count: 0,
             bgrid_n: 0,
             bgrid_start: Vec::new(),
             bgrid_ids: Vec::new(),
@@ -470,6 +496,8 @@ impl World {
         w.place_fauna();
         w.index_buildings();
         w.sea_lanes();
+        w.regions();
+        w.classify_ways();
         w
     }
 

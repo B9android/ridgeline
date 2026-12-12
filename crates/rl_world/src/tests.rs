@@ -252,3 +252,30 @@ fn the_sliders_change_the_island() {
     let hot = World::generate_with(p, GenSettings { temp: 70, rain: 45, ..Default::default() });
     assert!(hot.biome.iter().zip(&hot.height_cm).any(|(&b, &h)| h > 0 && (b == Biome::Mediterranean as u8 || b == Biome::Scrubland as u8)));
 }
+
+#[test]
+fn regions_features_and_the_road_hierarchy() {
+    let w = default_world();
+    for kind in [RegionKind::Political, RegionKind::Physical, RegionKind::Climate] {
+        assert!(w.regions.iter().any(|r| r.kind == kind), "no {kind:?} region");
+    }
+    let c = w.settlements[0].pos;
+    let (x, y): (i64, i64) = (c.x.to_num(), c.y.to_num());
+    assert!(w.region_at(x, y, RegionKind::Political).is_some(), "the capital lies in a province");
+    assert!(w.describe_place(x + 1_500, y).contains("of"));
+    for k in [FeatureKind::Peak, FeatureKind::River, FeatureKind::Lake, FeatureKind::Cape] {
+        assert!(w.features.iter().any(|f| f.kind == k), "no {}", k.name());
+    }
+    let mut names: Vec<&str> = w.features.iter().map(|f| f.name.as_str()).collect();
+    names.sort();
+    let n = names.len();
+    names.dedup();
+    assert_eq!(names.len(), n, "feature names are unique");
+    // Every march road is in the hierarchy as a wheeled way, and there are
+    // ways of several kinds, from trails to highways.
+    for k in 0..w.roads.len() {
+        assert!(w.ways.iter().any(|x| x.march == Some(k) && x.kind.wheeled()));
+    }
+    let kinds = WayKind::ALL.iter().filter(|&&k| w.ways_of(k).next().is_some()).count();
+    assert!(kinds >= 6, "{kinds} kinds of way");
+}

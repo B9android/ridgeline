@@ -131,6 +131,24 @@ fn world(args: &[String]) {
         let folk = &h.peoples[s.people as usize].folk;
         println!("  {:<16} {:>5} m E {:>5} m N  {:<7} {:>4} buildings, {:>5} souls, since {:>5}, {folk}{}", s.name, x as i32, y as i32, kind, houses, s.pop, s.founded, tags);
     }
+    for kind in [rl_world::RegionKind::Political, rl_world::RegionKind::Physical, rl_world::RegionKind::Climate] {
+        let rs: Vec<String> = w.regions.iter().filter(|r| r.kind == kind).map(|r| format!("{} ({} km²)", r.name, r.km2)).collect();
+        println!("  {:?} regions: {}", kind, rs.join("; "));
+    }
+    let fs: Vec<String> = w.features.iter().map(|f| format!("{} [{}]", f.name, f.kind.name())).collect();
+    println!("  features: {}", fs.join("; "));
+    let ways: Vec<String> = rl_world::WayKind::ALL
+        .iter()
+        .map(|&k| {
+            let km: f32 = w.ways_of(k).map(|x| x.length_m()).sum::<f32>() / 1000.0;
+            format!("{} {:.0} km", k.name(), km)
+        })
+        .collect();
+    let named: Vec<String> = w.ways.iter().filter_map(|x| x.name.clone()).collect();
+    println!("  ways: {}; named: {}", ways.join(", "), named.join(", "));
+    if let Some(s) = w.settlements.get(1) {
+        println!("  {} lies {}", s.name, w.describe_place(s.pos.x.to_num::<i64>() + 900, s.pos.y.to_num()));
+    }
     let lines = arg(args, "--chronicle", 0) as usize;
     if lines > 0 {
         println!("  The chronicle of {}:", h.island);

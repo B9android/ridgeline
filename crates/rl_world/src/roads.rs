@@ -75,9 +75,11 @@ impl World {
                 self.paint_path(&path, class);
                 self.roads.push(path.iter().map(|&(x, y)| V2::from_int(x, y)).collect());
                 self.road_kind.push(class);
+                self.road_ends.push((a as u16, b as u16));
             }
         }
         self.old_ways(c);
+        self.old_way_count = self.tracks.len();
     }
 
     /// Tracks to the castles, abbeys and ruins history left, and the old
