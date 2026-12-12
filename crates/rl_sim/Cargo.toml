@@ -11,3 +11,6 @@ rl_rules.workspace = true
 [features]
 # Runs the slow-tier tests (each about a minute). See CONTRIBUTING.md.
 slow-tests = []
+# Wall-clock time per `Sim::step` phase, read with `rl_sim::prof::report()`.
+# Off by default; it never touches sim state, so hashes are unchanged.
+prof = []
