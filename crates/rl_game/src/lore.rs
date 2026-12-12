@@ -10,8 +10,7 @@
 use rl_sim::{Side, Sim, campaign, command, dispatch, logistics};
 
 /// One entry. `game` and `period` are paragraphs; `tip` is one line.
-#[derive(Debug)]
-#[allow(dead_code)] // chapters are read by the handbook (next PR)
+#[derive(Debug, PartialEq)]
 pub struct Entry {
     pub key: &'static str,
     pub chapter: Chapter,
@@ -34,7 +33,6 @@ pub enum Chapter {
     Overlays,
 }
 
-#[allow(dead_code)]
 impl Chapter {
     pub const ALL: [Chapter; 8] =
         [Chapter::Arms, Chapter::Formations, Chapter::Orders, Chapter::Command, Chapter::Fire, Chapter::Campaign, Chapter::Country, Chapter::Overlays];
@@ -59,7 +57,6 @@ pub fn entry(key: &str) -> Option<&'static Entry> {
 }
 
 /// The entries of a chapter, in order.
-#[allow(dead_code)]
 pub fn chapter(c: Chapter) -> impl Iterator<Item = &'static Entry> {
     ENTRIES.iter().filter(move |e| e.chapter == c)
 }

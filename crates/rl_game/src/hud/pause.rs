@@ -216,7 +216,7 @@ fn sync(
                 button_with(
                     p,
                     &f.body,
-                    "Orders and keys (F1)",
+                    "The handbook (F1)",
                     16.0,
                     PaperButton::default(),
                     wide.clone(),
@@ -305,6 +305,7 @@ fn on_click(
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
     mut paper: ResMut<super::PaperSize>,
+    mut handbook: ResMut<super::help::Book>,
 ) {
     let Ok(&act) = acts.get(click.entity) else {
         return;
@@ -321,8 +322,9 @@ fn on_click(
             book.redraw = true;
         }
         Act::Keys => {
-            *screen = Screen::None;
-            help.0 = true;
+            *screen = Screen::Handbook;
+            handbook.at_keys();
+            let _ = &mut help;
         }
         Act::Save => {
             let Some(id) = id else { return };

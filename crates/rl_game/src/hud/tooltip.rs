@@ -99,6 +99,7 @@ impl TipText {
                 t.body = format!("{}\n{}", t.body, e.tip);
             }
             t.lore(e, sim, expanded);
+            t.hint = if expanded { "Right-click to read it in the handbook".into() } else { "Rest here to read more · right-click for the handbook".into() };
         }
         t
     }
