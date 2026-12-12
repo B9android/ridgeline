@@ -5,7 +5,7 @@ Branch `art-styles`. One full-screen pass (`crates/rl_game/src/art_style.rs` and
 materials or the sim changes; without `--style` the game is untouched.
 
 ```
-ridgeline-game --style watercolour            # polished | diorama | watercolour | engraving | pixel | ligne | photo
+ridgeline-game --style watercolour            # polished | diorama | watercolour | engraving | pixel | ligne | photo | industrial
 ridgeline-game --screenshot s.png --no-hud --style engraving --auto --advance 700 --cam-dist 300 --cam-pitch 0.55 --focus 5
 ```
 
@@ -72,6 +72,17 @@ This reads as a photo of a model rather than a real field. Real
 photorealism would need different assets: scanned or detailed models, PBR
 ground textures, grass and foliage, and volumetric smoke. That's the cost the
 earlier advice against PBR was about.
+
+## The industrial style
+
+`--style industrial` (Esc menu: Industrial) is a gritty, earthy top-down look
+in the spirit of factory-building games, and it suits a steep camera best:
+- grass turns dusty olive and brown, with worn dirt patches
+- pebbles, scrub and grit anchored to the land, each pebble with a tiny hard shadow
+- darks crushed so cast shadows read as solid shapes
+- a crisp dark outline on every object, and a slight sharpen, like pre-rendered sprites
+- a brown dust haze in the distance
+- side colours punched up, so the armies read on the dirt
 
 ## Readability at battle scale
 

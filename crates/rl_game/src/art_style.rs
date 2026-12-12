@@ -34,7 +34,7 @@ use bevy::{
 };
 use std::collections::HashMap;
 
-pub const STYLES: [&str; 8] = ["none", "polished", "diorama", "watercolour", "engraving", "pixel", "ligne", "photo"];
+pub const STYLES: [&str; 9] = ["none", "polished", "diorama", "watercolour", "engraving", "pixel", "ligne", "photo", "industrial"];
 
 /// Style index for the shader, from the `--style` name.
 pub fn style_index(name: &str) -> Option<u32> {
@@ -76,7 +76,7 @@ impl Plugin for ArtStylePlugin {
 pub struct ArtStyleChoice(pub u32);
 
 /// Names shown in the book of orders, in `STYLES` order.
-pub const STYLE_LABELS: [&str; 8] = ["Low poly", "Polished", "Diorama", "Watercolour", "Engraving", "Pixel", "Ligne claire", "Photo"];
+pub const STYLE_LABELS: [&str; 9] = ["Low poly", "Polished", "Diorama", "Watercolour", "Engraving", "Pixel", "Ligne claire", "Photo", "Industrial"];
 
 /// Put the chosen style on the battle camera.
 fn attach(
@@ -139,7 +139,7 @@ fn update(
                 });
             }
             // Paintings and prints are sharp all over; pixel art too.
-            "watercolour" | "engraving" | "pixel" | "ligne" => {
+            "watercolour" | "engraving" | "pixel" | "ligne" | "industrial" => {
                 commands.entity(e).remove::<bevy::post_process::dof::DepthOfField>();
             }
             _ => {}

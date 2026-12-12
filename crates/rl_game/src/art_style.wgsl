@@ -620,6 +620,62 @@ fn style_photo(c: vec2<i32>, uv: vec2<f32>) -> vec3<f32> {
     return to_lin(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+// Industrial top-down: an earthy, gritty sprite-game look. Dense land-anchored
+// grit (dirt, pebbles, scrub), a muted brown-olive palette, hard dark shadows,
+// crisp 1-pixel outlines and a slight sharpen, as if every object were a
+// pre-rendered sprite. Side colours stay vivid so armies read on the dirt.
+fn style_industrial(c: vec2<i32>, uv: vec2<f32>) -> vec3<f32> {
+    let r = max(1, i32(round(rs())));
+    // Sharpen: a pre-rendered sprite is crisp, not soft.
+    let c0 = to_srgb(col(c));
+    let nb = (to_srgb(col(c + vec2<i32>(r, 0))) + to_srgb(col(c - vec2<i32>(r, 0)))
+        + to_srgb(col(c + vec2<i32>(0, r))) + to_srgb(col(c - vec2<i32>(0, r)))) * 0.25;
+    var s = clamp(c0 + (c0 - nb) * 0.6, vec3<f32>(0.0), vec3<f32>(1.0));
+    let s_in = s;
+    let side = max(smoothstep(0.08, 0.2, s.b - max(s.r, s.g)), smoothstep(0.15, 0.3, s.r - max(s.g, s.b)));
+    let d = lin(c);
+    if d >= SKY_FAR {
+        return to_lin(vec3<f32>(0.18, 0.17, 0.15));
+    }
+    let w = world_at(c);
+    let small = smallness(c, 5 * r);
+    let sil = silhouette(c, r, 0.03);
+    let ground = (1.0 - small) * (1.0 - sil);
+    // Earthy palette: grass becomes dusty olive and brown, water slate grey.
+    let l = luma(s);
+    let gr = smoothstep(0.05, 0.2, s.g - max(s.r, s.b));
+    let earth = mix(vec3<f32>(0.30, 0.25, 0.17), vec3<f32>(0.52, 0.47, 0.32), smoothstep(0.2, 0.7, l));
+    s = mix(saturate3(s, 0.55), earth, gr * 0.7);
+    // Dirt patches and worn ground, anchored to the land.
+    let patch_v = fbm(w.xz * 0.02);
+    s = mix(s, s * vec3<f32>(0.82, 0.74, 0.62), smoothstep(0.5, 0.7, patch_v) * ground * 0.7);
+    // Grit: pebbles and scrub, with tiny cast shadows from a low sun.
+    let foot = d * 0.62 / f32(dims().y);
+    let fade = smoothstep(foot * 2.0, foot * 5.0, 0.6);
+    let peb = smoothstep(0.78, 0.9, noise(w.xz * 2.2));
+    let peb_sh = smoothstep(0.78, 0.9, noise((w.xz + vec2<f32>(0.18, -0.12)) * 2.2));
+    let scrub = smoothstep(0.7, 0.85, noise(w.xz * 0.9 + vec2<f32>(9.0, 3.0)));
+    let gritn = noise(w.xz * 6.0) - 0.5;
+    var g = 1.0 + gritn * 0.18 * fade;
+    g = g * (1.0 - peb_sh * 0.35 * fade) * (1.0 + peb * 0.25 * fade);
+    s = s * mix(1.0, g, ground);
+    s = mix(s, vec3<f32>(0.25, 0.27, 0.15), scrub * ground * fade * 0.5);
+    // Hard shadows: crush the darks so cast shadows read as solid shapes.
+    let ll = luma(s);
+    s = s * mix(0.55, 1.0, smoothstep(0.12, 0.3, ll));
+    s = s * (1.0 - 0.45 * depth_ao(c, 2 * r));
+    // Crisp dark outline on every object, figures included (as on sprites).
+    let e = silhouette(c, r, 0.025);
+    s = mix(s, vec3<f32>(0.08, 0.07, 0.06), e * 0.85);
+    // Units keep their colours, punched up to read on the dirt.
+    s = mix(s, figure_paint(s_in), max(side, small * 0.5) * 0.85);
+    // Mild haze toward a dusty brown, gentle contrast.
+    let haze = 1.0 - exp(-d / 2600.0);
+    s = mix(s, vec3<f32>(0.45, 0.41, 0.34), haze * 0.5);
+    s = mix(s, s * s * (3.0 - 2.0 * s), 0.3);
+    return to_lin(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
@@ -633,6 +689,7 @@ fn fragment(@builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>) -> @l
         case 5: { o = style_pixel(c); }
         case 6: { o = style_ligne(c, uv); }
         case 7: { o = style_photo(c, uv); }
+        case 8: { o = style_industrial(c, uv); }
         default: { o = col(c); }
     }
     return vec4<f32>(o, 1.0);
