@@ -182,8 +182,11 @@ impl Sim {
         // a queue see the road ahead clear as the one in front moves on.
         let bites = if self.op_k > 1 { 6 } else { 1 };
         let step = road_pace() * self.dtk() / fxi(bites);
+        // Each bite is a share of the step's ticks: a column blocked for one
+        // bite has stood still for ten seconds, not the whole minute.
+        let ticks = self.op_k as u64 / bites as u64;
         for _ in 0..bites {
-            self.road_step(step);
+            self.road_step(step, ticks);
         }
         if self.tick.is_multiple_of(TICKS_PER_SEC as u64 * 60) {
             self.reroute_jammed();
@@ -248,7 +251,7 @@ impl Sim {
         }
     }
 
-    fn road_step(&mut self, step: Fx) {
+    fn road_step(&mut self, step: Fx, ticks: u64) {
         // Who holds which bit of road (a road node), from where columns stand.
         let mut claims: BTreeMap<u32, u32> = BTreeMap::new();
         for b in &self.bns {
@@ -288,7 +291,7 @@ impl Sim {
                     Some(_) => None,
                 };
                 if want.is_none() {
-                    r.blocked += self.op_k as u64;
+                    r.blocked += ticks;
                 } else {
                     r.blocked = 0;
                 }

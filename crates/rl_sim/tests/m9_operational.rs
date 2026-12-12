@@ -145,7 +145,10 @@ fn thirty_quiet_days_on_the_60km_island_in_under_a_minute() {
 /// if one is not much longer.
 #[test]
 fn columns_go_round_a_jam() {
-    let mut cm = scenario::corps_march(Arc::new(World::generate(WorldParams { seed: 1809, size_m: 12_288, spacing_m: 16 })), 2);
+    // Seed 7: since the road hierarchy (PR 13), seed 1809's march road has no
+    // other way round within the detour limit, so nothing there could reroute.
+    // Seeds 7 and 42 both have one.
+    let mut cm = scenario::corps_march(Arc::new(World::generate(WorldParams { seed: 7, size_m: 12_288, spacing_m: 16 })), 2);
     let sim = &mut cm.sim;
     // Let the column get onto the road, then the head breaks down.
     for _ in 0..40 * 60 * 4 {
