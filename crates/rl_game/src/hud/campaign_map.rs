@@ -19,7 +19,7 @@ use crate::{
     AppState, GameSet,
     command_ui::{Menu, Selection},
     input::PLAYER,
-    sim_bridge::SimRes,
+    sim_bridge::{Order, SimRes},
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -29,7 +29,8 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     ui::UiGlobalTransform,
 };
-use rl_sim::{Arm, Side};
+use rl_sim::politics::{Reply, TaskState};
+use rl_sim::{Arm, Command, Side};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Battle), start)
@@ -67,6 +68,8 @@ struct DayLine;
 enum Act {
     Close,
     Town(u32),
+    /// M14: answer a letter: (task, accept).
+    Answer(u32, bool),
 }
 
 fn start(mut commands: Commands, s: Res<SimRes>, mut images: ResMut<Assets<Image>>) {
@@ -377,6 +380,43 @@ fn sync(
                 p.spawn(rule());
                 p.spawn((label(&f.body, "", 14.0, INK), Situation));
                 p.spawn(rule());
+                // M14: letters from the government and the patrons of the towns.
+                if let Some(pol) = c.politics.as_ref() {
+                    p.spawn(label(&f.title, "Letters", 15.0, INK));
+                    let open: Vec<_> = pol.open_tasks(PLAYER).collect();
+                    if open.is_empty() {
+                        p.spawn(label(&f.body, "Nothing awaits your answer.", 13.0, INK_SOFT));
+                    }
+                    for t in open {
+                        let from = match t.patron {
+                            None => "From the capital".to_string(),
+                            Some(k) => format!("From {}", pol.patrons[k as usize].name),
+                        };
+                        p.spawn(label(&f.body, &from, 12.0, INK_SOFT));
+                        p.spawn(label(&f.body, &t.text, 13.0, INK));
+                        match t.reply {
+                            Some(Reply::Accept) | Some(Reply::Instead { .. }) => {
+                                p.spawn(label(&f.body, "Answered: it shall be done.", 12.0, INK_SOFT));
+                            }
+                            _ => {
+                                p.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    column_gap: px(8),
+                                    ..default()
+                                })
+                                .with_children(|r| {
+                                    button_with(r, &f.body, "Accept", 13.0, PaperButton::default(), Node::default(), Act::Answer(t.id, true));
+                                    button_with(r, &f.body, "Decline", 13.0, PaperButton::default(), Node::default(), Act::Answer(t.id, false));
+                                });
+                            }
+                        }
+                    }
+                    let done = pol.tasks.iter().filter(|t| t.side == PLAYER && t.state == TaskState::Met).count();
+                    if done > 0 {
+                        p.spawn(label(&f.body, &format!("{done} asked of you and done."), 12.0, INK_SOFT));
+                    }
+                    p.spawn(rule());
+                }
                 p.spawn(label(&f.title, "Key", 15.0, INK));
                 for (c, what) in [
                     (FRENCH, "Our regiments (gilt: selected)"),
@@ -417,6 +457,33 @@ fn sync(
 
 #[derive(Component)]
 struct Italic;
+
+/// The enemy's will as rumour has it: words, not a number.
+fn rumour(will: i32) -> &'static str {
+    match will {
+        800.. => "resolute",
+        550..=799 => "steady",
+        350..=549 => "wavering",
+        _ => "near breaking",
+    }
+}
+
+fn aim_text(c: &rl_sim::campaign::Campaign, i: rl_sim::politics::Interest) -> String {
+    use rl_sim::politics::Interest::*;
+    let name = |t: u32| c.towns.get(t as usize).map_or(String::new(), |t| t.name.clone());
+    match i {
+        Hold { town } => format!("Hold {}", name(town)),
+        Grain { min } => format!("Grain: {min} farming towns"),
+        Ports { min } => format!("A port ({min})"),
+        Relieve { town } => format!("Relieve {}", name(town)),
+        Garrison { town, hours } => format!("Garrison {} {hours} h", name(town)),
+        Build { town, building } => format!("A {} at {}", building.name(), name(town)),
+        Convoy { town } => format!("A train to {}", name(town)),
+        Reach { town } => format!("Reach {}", name(town)),
+        BreakArmy => "Break the enemy's army".into(),
+        TakeCapital => "Take the enemy's capital".into(),
+    }
+}
 
 fn ink_color(c: [f32; 3]) -> Color {
     Color::srgb(c[0], c[1], c[2])
@@ -467,6 +534,29 @@ fn situation(
             }
         };
         out += &format!("{who}: {} towns held. {shown}.\n", c.towns_held(side));
+    }
+    if let Some(pol) = c.politics.as_ref() {
+        let ours = pol.gov(PLAYER);
+        let theirs = pol.gov(PLAYER.foe());
+        out += &format!(
+            "\nWe serve {}. Our standing: {} ({}).\nThe nation's will {} / 1000; the enemy's, by rumour, {}.\n",
+            ours.kind.name(),
+            ours.standing,
+            rl_sim::politics::Politics::tier(ours.standing),
+            ours.will,
+            rumour(theirs.will),
+        );
+        let aims: Vec<String> = ours.aims.iter().map(|a| format!("{} {}", if a.met { "✓" } else { "·" }, aim_text(c, a.interest))).collect();
+        if !aims.is_empty() {
+            out += &format!("War aims:\n{}\n", aims.join("\n"));
+        }
+        if ours.recalled {
+            out += "\nYou have been recalled.\n";
+        }
+        if let Some(peace) = pol.peace {
+            let us = peace.winner().map(|w| if w == PLAYER { "in our favour" } else { "against us" }).unwrap_or("for both");
+            out += &format!("\nPeace: {}, {us}.\n", peace.terms.name());
+        }
     }
     let p = c.purse[PLAYER.idx()];
     out += &format!(
@@ -600,12 +690,19 @@ fn on_click(
     mut screen: ResMut<Screen>,
     mut menu: ResMut<Menu>,
     mut hp: ResMut<HudPointer>,
+    mut orders: MessageWriter<Order>,
 ) {
     let e = click.entity;
     if let Ok(&act) = acts.get(e) {
         click.propagate(false);
         match act {
             Act::Close => *screen = Screen::None,
+            Act::Answer(task, accept) => {
+                let reply = if accept { Reply::Accept } else { Reply::Decline };
+                orders.write(Order::Sim(Command::Answer { side: PLAYER, task, reply }));
+                // Close the sheet; it is written afresh when opened again.
+                *screen = Screen::None;
+            }
             Act::Town(t) => {
                 let Some(c) = &s.sim.campaign else { return };
                 let town = &c.towns[t as usize];

@@ -13,7 +13,8 @@
 //! - `minimap`: the survey of the island with our units, the enemy as
 //!   reported, towns and the camera's view. Click or drag to look there.
 //! - `tooltip`: what is under the cursor, on the HUD or on the field.
-//! - `doctrine`: the doctrine tree (Y) and a town's works (P), as sheets.
+//! - `doctrine`: the School of War (Y), one research-tree tab per doctrine
+//!   tree, and a town's works (P), as sheets.
 //! - `outcome`: the victory or defeat sheet.
 //! - `help`: the keys (F1).
 //!

@@ -1,4 +1,5 @@
-//! Figures: infantry, cavalry, gun crews and their guns, colour parties.
+//! Figures: infantry, cavalry, gun crews and their guns. The colours and the
+//! rest of each regiment's command party are in `command.rs`.
 //! Every figure of one type shares one mesh and one material, so Bevy draws
 //! each type as a single instanced batch; the gait (leg swing and bob) runs in
 //! the vertex shader (`figure.wesl`), driven by a per-figure `MeshTag`.
@@ -23,6 +24,11 @@ pub struct Gait {
     /// x: leg swing (radians), y: bob (m).
     #[uniform(100)]
     pub gait: Vec4,
+    /// graphics: cloud shadows (see `clouds::SkyState::uniforms`).
+    #[uniform(101)]
+    pub sky: Vec4,
+    #[uniform(102)]
+    pub sun: Vec4,
 }
 
 impl MaterialExtension for Gait {
@@ -36,8 +42,24 @@ impl MaterialExtension for Gait {
     }
 }
 
-const TAG_MOVING: u32 = 1 << 16;
-const TAG_QUAD: u32 = 1 << 17;
+pub const TAG_MOVING: u32 = 1 << 16;
+pub const TAG_QUAD: u32 = 1 << 17;
+/// graphics: out of the fight, so the men fidget (see `pose` in figure.wesl).
+pub const TAG_EASE: u32 = 1 << 18;
+/// graphics: a drummer beating.
+pub const TAG_BEAT: u32 = 1 << 19;
+/// graphics: a colour's cloth, rippling.
+pub const TAG_FLAG: u32 = 1 << 20;
+/// graphics: lies still (the fallen).
+pub const TAG_STILL: u32 = 1 << 21;
+
+/// graphics: whether a battalion is out of the fight: no shot fired or taken
+/// for a quarter of a minute, not charging. Its men stand easy and fidget.
+pub fn at_ease(sim: &rl_sim::Sim, b: &rl_sim::Battalion) -> bool {
+    let quiet = 60;
+    let since = |t: u64| t == u64::MAX || sim.tick.saturating_sub(t) > quiet;
+    since(b.volley_tick) && since(b.last_fire_in) && b.charge.is_none() && b.morale != rl_sim::Morale::Routing
+}
 
 pub struct UnitsPlugin;
 
@@ -58,9 +80,6 @@ struct Figure(u32);
 #[derive(Component)]
 pub struct Hidable;
 
-#[derive(Component)]
-struct ColourParty(u32);
-
 /// A gun, drawn at its captain's position. (battalion, gun index)
 #[derive(Component)]
 struct Gun(u32, u32);
@@ -74,7 +93,6 @@ struct FigureKit {
     foot: [Handle<Mesh>; 2],
     horse: [Handle<Mesh>; 2],
     guns: [Handle<Mesh>; 2],
-    flags: [Handle<Mesh>; 2],
     /// M7: figures in each battalion's own uniform, one mesh per distinct
     /// uniform and arm, so men of one dress still draw as one batch.
     dressed: Vec<((rl_sim::custom::Uniform, bool), Handle<Mesh>)>,
@@ -120,7 +138,7 @@ fn setup(
     };
     commands.insert_resource(FigureKit {
         enamel: materials.add(base.clone()),
-        marching: fig_materials.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0) } }),
+        marching: fig_materials.add(FigureMaterial { base, extension: Gait { gait: Vec4::new(0.45, 0.05, 0.0, 0.0), ..default() } }),
         foot: [
             meshes.add(meshes::soldier(&meshes::Uniform::french_line())),
             meshes.add(meshes::soldier(&meshes::Uniform::british_line())),
@@ -130,7 +148,6 @@ fn setup(
             meshes.add(meshes::horseman(&meshes::allied_dragoon(), meshes::rgb(52, 36, 28))),
         ],
         guns: [meshes.add(meshes::gun(true)), meshes.add(meshes::gun(false))],
-        flags: [meshes.add(meshes::colours(true)), meshes.add(meshes::colours(false))],
         dressed: Vec::new(),
     });
     commands.insert_resource(Spawned::default());
@@ -158,9 +175,8 @@ fn spawn_new(mut commands: Commands, mut kit: ResMut<FigureKit>, mut meshes: Res
     }
     for b in &s.bns[done.bns..] {
         match b.kind {
-            Arm::Infantry => {
-                commands.spawn((Hidable, ColourParty(b.id), Mesh3d(kit.flags[b.side.idx()].clone()), MeshMaterial3d(kit.enamel.clone()), Transform::default(), vis));
-            }
+            // graphics: the colours are carried by the command party (command.rs).
+            Arm::Infantry => {}
             Arm::Artillery => {
                 for g in 0..b.slots.companies {
                     commands.spawn((Hidable, Gun(b.id, g), Mesh3d(kit.guns[b.side.idx()].clone()), MeshMaterial3d(kit.enamel.clone()), Transform::default(), vis));
@@ -181,9 +197,8 @@ fn facing_rotation(fx: f32, fy: f32) -> Quat {
 fn sync_figures(
     s: Res<SimRes>,
     origin: Res<Origin>,
-    mut figs: Query<(&Figure, &mut Transform, &mut MeshTag), (Without<ColourParty>, Without<Gun>)>,
-    mut flags: Query<(&ColourParty, &mut Transform, &mut Visibility), (Without<Figure>, Without<Gun>)>,
-    mut guns: Query<(&Gun, &mut Transform), (Without<Figure>, Without<ColourParty>)>,
+    mut figs: Query<(&Figure, &mut Transform, &mut MeshTag), Without<Gun>>,
+    mut guns: Query<(&Gun, &mut Transform), Without<Figure>>,
     mut cost: ResMut<crate::capture::Costs>,
     band: Option<Res<crate::bands::ZoomBand>>,
 ) {
@@ -215,23 +230,16 @@ fn sync_figures(
                 rotation: facing_rotation(fx, fy) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
                 scale: Vec3::ONE,
             });
-            tag.set_if_neq(MeshTag::new(k as u32 & 0xffff));
+            tag.set_if_neq(MeshTag::new((k as u32 & 0xffff) | TAG_STILL));
             continue;
         }
         let moving = (bx - ax).abs() + (by - ay).abs() > 0.02 && !s.paused;
-        let quad = sim.bns[sim.soldiers.bn[k] as usize].kind == Arm::Cavalry;
-        let bits = (k as u32 & 0xffff) | if moving { TAG_MOVING } else { 0 } | if quad { TAG_QUAD } else { 0 };
+        let b = &sim.bns[sim.soldiers.bn[k] as usize];
+        let quad = b.kind == Arm::Cavalry;
+        let ease = !moving && at_ease(sim, b);
+        let bits = (k as u32 & 0xffff) | if moving { TAG_MOVING } else { 0 } | if quad { TAG_QUAD } else { 0 } | if ease { TAG_EASE } else { 0 };
         tag.set_if_neq(MeshTag::new(bits));
         tr.set_if_neq(Transform { translation: to3(&origin, x, y, w.height_f32(x, y)), rotation: facing_rotation(fx, fy), scale: Vec3::ONE });
-    }
-    for (c, mut tr, mut vis) in &mut flags {
-        let b = &sim.bns[c.0 as usize];
-        let (x, y) = b.pos.to_f32();
-        let (fx, fy) = b.facing.to_f32();
-        tr.translation = to3(&origin, x, y, w.height_f32(x, y));
-        tr.rotation = facing_rotation(fx, fy);
-        // Colours go down with a broken battalion, and are cased on the march.
-        *vis = if b.alive == 0 || b.aggregated { Visibility::Hidden } else { Visibility::Inherited };
     }
     for (g, mut tr) in &mut guns {
         let b = &sim.bns[g.0 as usize];
