@@ -91,6 +91,7 @@ fn update(
     mut tooltip: Query<(&mut Node, &ComputedNode), With<Tooltip>>,
     mut text: Query<&mut Text, With<TooltipText>>,
     mut rest: Local<(Option<Entity>, f32)>,
+    ui: Res<UiScale>,
 ) {
     let Ok((mut node, computed)) = tooltip.single_mut() else {
         return;
@@ -135,8 +136,11 @@ fn update(
         set_text(&mut t, &tip);
     }
     // Beside the cursor, flipped to stay on screen.
+    // ui: in interface units (the papers are scaled to the window).
     let size = computed.size() * computed.inverse_scale_factor();
-    let (w, h) = (win.width(), win.height());
+    let k = ui.0.max(0.1);
+    let cursor = cursor / k;
+    let (w, h) = (win.width() / k, win.height() / k);
     let x = if cursor.x + 18.0 + size.x > w { cursor.x - 12.0 - size.x } else { cursor.x + 18.0 };
     let y = if cursor.y + 20.0 + size.y > h { cursor.y - 8.0 - size.y } else { cursor.y + 20.0 };
     node.left = px(x.max(0.0));

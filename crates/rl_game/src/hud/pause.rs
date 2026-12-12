@@ -47,6 +47,7 @@ enum Act {
     Save,
     Load(usize),
     Keys,
+    Settings,
     Leave(Leave),
 }
 
@@ -216,6 +217,7 @@ fn sync(
                     wide.clone(),
                     Act::Keys,
                 );
+                button_with(p, &f.body, "Settings: window and size of the papers", 16.0, PaperButton::default(), wide.clone(), Act::Settings);
                 p.spawn(Node {
                     flex_direction: FlexDirection::Row,
                     column_gap: px(6),
@@ -298,6 +300,7 @@ fn on_click(
     names: Res<Names>,
     mut exit: MessageWriter<AppExit>,
     state: Res<State<AppState>>,
+    mut settings: ResMut<super::settings::SettingsOpen>,
 ) {
     let Ok(&act) = acts.get(click.entity) else {
         return;
@@ -312,6 +315,7 @@ fn on_click(
             *screen = Screen::None;
             help.0 = true;
         }
+        Act::Settings => settings.0 = true,
         Act::Save => {
             let Some(id) = id else { return };
             let _ = std::fs::create_dir_all(saves::dir());

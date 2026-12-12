@@ -89,8 +89,13 @@ pub fn keys(
     s: Res<SimRes>,
     mut screen: ResMut<Screen>,
     typing: Res<Typing>,
+    mut settings: ResMut<super::settings::SettingsOpen>,
 ) {
     if typing.0.is_some() {
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) && settings.0 {
+        settings.0 = false;
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {

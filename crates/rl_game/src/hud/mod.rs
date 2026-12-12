@@ -33,9 +33,11 @@ pub mod papermap;
 mod pause;
 pub mod screens;
 mod roster;
+pub mod settings;
 pub mod theme;
 mod tooltip;
 pub mod widgets;
+mod toolbar;
 mod topbar;
 
 pub use theme::HudFonts;
@@ -66,7 +68,7 @@ impl Plugin for HudPlugin {
                 outcome::plugin,
                 help::plugin,
             ))
-            .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin));
+            .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin, settings::plugin, toolbar::plugin));
     }
 }
 
