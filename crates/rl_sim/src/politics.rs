@@ -1038,7 +1038,7 @@ impl Sim {
             base,
             progress: 0,
             halved: false,
-            text: format!("{text} Within {days} days. Met: {}. Failed: {}.", reward.describe(), penalty.describe()),
+            text: capitalise(&format!("{text} Within {days} days. Met: {}. Failed: {}.", reward.describe(), penalty.describe())),
         };
         self.campaign.as_mut().expect("campaign").politics.as_mut().expect("politics").tasks.push(task);
     }
@@ -1154,6 +1154,15 @@ impl Sim {
             text: format!("{text} Within {days} days. Reward: {}.", reward.describe()),
         };
         self.campaign.as_mut().expect("campaign").politics.as_mut().expect("politics").tasks.push(task);
+    }
+}
+
+/// "the Court looks to you..." begins a sentence: "The Court looks to you...".
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
     }
 }
 

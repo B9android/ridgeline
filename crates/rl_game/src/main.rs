@@ -43,6 +43,7 @@ mod sim_bridge;
 mod sky;
 mod terrain;
 mod towns;
+mod townsfolk;
 mod units;
 mod water;
 mod weather;
@@ -111,6 +112,10 @@ pub struct Launch {
     pub corps: u32,
     /// M10: open a sheet at the start (`--sheet army|map`), for screenshots.
     pub sheet: Option<String>,
+    /// M14: open the first letter waiting (`--letter`), for screenshots.
+    pub letter: bool,
+    /// `--letter-patron`: the first letter from a townsperson instead.
+    pub letter_patron: bool,
     /// M7: fight the order of battle in this file (`--oob file`).
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
@@ -156,6 +161,8 @@ impl Launch {
             divisions: get("--divisions").and_then(|s| s.parse().ok()).unwrap_or(2),
             corps: get("--corps").and_then(|s| s.parse().ok()).unwrap_or(1),
             sheet: get("--sheet"),
+            letter: args.iter().any(|a| a == "--letter" || a == "--letter-patron"),
+            letter_patron: args.iter().any(|a| a == "--letter-patron"),
             oob: get("--oob"),
             replay: get("--replay"),
             style: get("--style"),
@@ -210,7 +217,7 @@ impl Plugin for RidgelinePlugin {
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, townsfolk::TownsfolkPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)
