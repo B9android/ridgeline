@@ -13,11 +13,19 @@
 //   6 ligne        ligne claire: flat cel bands, uniform black outlines
 //   7 photo        film/lens look: land detail, desaturated grass, haze,
 //                  aberration, grain
+//   8 texel        3D pixel art by texel splatting in screen space: the pixel
+//                  grid is a fan of rays from a probe snapped to a world grid,
+//                  so pixels stay on the land as the camera moves
 
 struct ArtStyle {
     world_from_clip: mat4x4<f32>,
     params: vec4<f32>,   // mode, time, near, pixel size
     size: vec4<f32>,     // viewport w, h, camera distance
+    clip_from_world: mat4x4<f32>,
+    probe: vec4<f32>,      // texel: probe origin xyz, texels per unit on the probe plane
+    probe_prev: vec4<f32>, // texel: previous origin xyz, crossfade 0..1
+    probe_basis: mat4x4<f32>,      // texel: probe axes right, up, forward
+    probe_basis_prev: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -620,6 +628,175 @@ fn style_photo(c: vec2<i32>, uv: vec2<f32>) -> vec3<f32> {
     return to_lin(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+// ---------------------------------------------------------------- texel splatting
+//
+// After Ebert 2026 ("Texel Splatting: Perspective-Stable 3D Pixel Art"). The
+// paper renders cube maps from a probe origin O snapped to a world grid and
+// splats every texel to the screen as a world-space quad. Here the frame is
+// already rendered from the eye, so each screen pixel instead asks which
+// texel of a fixed fan of rays from O it falls in, finds where that texel's centre ray meets the
+// scene (two depth reads), and shows the colour there. While O stays put,
+// every texel is the same ray from the same point: it sticks to its bit of
+// land as the camera pans, turns or zooms. Gather, not splat, so no gaps.
+
+// The fan of rays: an image plane at distance 1 along the probe's forward
+// axis, `st.probe.w` texels per unit. A texel's "depth" is the distance along
+// that axis, shared by its whole quad as in the paper (there, Chebyshev
+// distance on a cube map).
+struct Probe {
+    o: vec3<f32>,
+    r: vec3<f32>,
+    u: vec3<f32>,
+    f: vec3<f32>,
+};
+
+fn probe_now() -> Probe {
+    return Probe(st.probe.xyz, st.probe_basis[0].xyz, st.probe_basis[1].xyz, st.probe_basis[2].xyz);
+}
+
+fn probe_before() -> Probe {
+    return Probe(st.probe_prev.xyz, st.probe_basis_prev[0].xyz, st.probe_basis_prev[1].xyz, st.probe_basis_prev[2].xyz);
+}
+
+fn pdepth(pr: Probe, p: vec3<f32>) -> f32 {
+    return dot(p - pr.o, pr.f);
+}
+
+// Screen pixel of a render-space point (x = -1 when behind the eye).
+fn to_screen(p: vec3<f32>) -> vec2<f32> {
+    let c = st.clip_from_world * vec4<f32>(p, 1.0);
+    if c.w <= 1.0e-4 {
+        return vec2<f32>(-1.0);
+    }
+    let ndc = c.xy / c.w;
+    return vec2<f32>((ndc.x * 0.5 + 0.5), (0.5 - ndc.y * 0.5)) * vec2<f32>(dims());
+}
+
+struct Texel {
+    at: vec2<i32>,   // screen pixel where the centre ray meets the scene
+    d: f32,          // depth of that point along the probe's axis
+    ok: bool,
+};
+
+// Texel t of the probe: where its centre ray hits the scene.
+fn texel_hit(pr: Probe, t: vec2<i32>) -> Texel {
+    let uvc = (vec2<f32>(t) + 0.5) / st.probe.w;
+    let dir = pr.f + pr.r * uvc.x + pr.u * uvc.y;
+    let o = pr.o;
+    // The probe sits within a grid cell of the eye, so the ray's image hardly
+    // depends on the guessed depth: start at the focus distance, read the
+    // depth there, and re-project once. Every pixel of a texel starts from
+    // the same guess, so the whole texel lands on the same point.
+    var out: Texel;
+    out.ok = false;
+    let s0 = to_screen(o + dir * st.size.z);
+    if s0.x < 0.0 {
+        return out;
+    }
+    let c0 = clampc(vec2<i32>(s0));
+    let d1 = max(pdepth(pr, world_at(c0)), 0.01);
+    let s1 = to_screen(o + dir * d1);
+    if s1.x < 0.0 {
+        out.at = c0;
+        out.d = d1;
+        out.ok = true;
+        return out;
+    }
+    out.at = clampc(vec2<i32>(s1));
+    out.d = select(pdepth(pr, world_at(out.at)), 1.0e9, raw_depth(out.at) <= 0.0);
+    out.ok = true;
+    return out;
+}
+
+// OKLab (Ottosson), for lightness bands that keep hue.
+fn oklab(c: vec3<f32>) -> vec3<f32> {
+    let l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    let m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    let s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    let l_ = pow(max(l, 0.0), 1.0 / 3.0);
+    let m_ = pow(max(m, 0.0), 1.0 / 3.0);
+    let s_ = pow(max(s, 0.0), 1.0 / 3.0);
+    return vec3<f32>(
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_);
+}
+
+fn oklab_to_lin(c: vec3<f32>) -> vec3<f32> {
+    let l_ = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+    let m_ = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+    let s_ = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+    return vec3<f32>(
+        4.0767416621 * l - 3.3077085312 * m + 0.2309624146 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076086484 * s);
+}
+
+// One pixel through the probe at o: its texel's colour, banded, outlined.
+fn texel_shade(c: vec2<i32>, pr: Probe) -> vec4<f32> {
+    let r = world_at(c) - pr.o;
+    let z = dot(r, pr.f);
+    if z <= 0.01 {
+        return vec4<f32>(col(c), 0.0);
+    }
+    let t = vec2<i32>(floor(vec2<f32>(dot(r, pr.r), dot(r, pr.u)) / z * st.probe.w));
+    let me = texel_hit(pr, t);
+    if !me.ok {
+        return vec4<f32>(col(c), 0.0);
+    }
+    var s = col(me.at);
+    if me.d > 1.0e8 {
+        return vec4<f32>(s, bayer4(t));   // sky: no bands, no lines
+    }
+    // Outline: the texel is in front of a neighbour (a silhouette, one texel
+    // thick, on the near side as in hand-made sprites).
+    var sil = 0.0;
+    var crease = 0.0;
+    var o4 = array<vec2<i32>, 4>(vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
+    var dn = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var i = 0; i < 4; i = i + 1) {
+        let q = texel_hit(pr, t + o4[i]);
+        dn[i] = select(me.d, q.d, q.ok);
+        if q.ok && (q.d - me.d) / me.d > 0.035 {
+            sil = 1.0;
+        }
+    }
+    // Crease: depth bends towards the eye across this texel (a ridge, a roof
+    // line, a shoulder) - lit with a light edge, as t3ssel8r-style sprites do.
+    // Inverse depth is affine across a plane, so a flat field has no bend.
+    let iv = 1.0 / me.d;
+    let bend = max(2.0 * iv - 1.0 / dn[0] - 1.0 / dn[1], 2.0 * iv - 1.0 / dn[2] - 1.0 / dn[3]) * me.d;
+    crease = select(0.0, 1.0, bend > 0.02) * (1.0 - sil);
+    // Lightness bands in OKLab, dithered per texel so the steps stay on the land.
+    var lab = oklab(max(s, vec3<f32>(0.0)));
+    // Chroma follows lightness, so a darker band stays the same hue (else
+    // greens step to olive).
+    let bands = 8.0;
+    let dth = bayer4(t) - 0.5;
+    let lq = max(floor(lab.x * bands + 0.5 + dth * 0.3) / bands, 0.02);
+    lab = vec3<f32>(lq, lab.yz * (lq / max(lab.x, 0.02)) * 1.05);
+    lab.x = lab.x - sil * 0.3 + crease * 0.07;
+    s = max(oklab_to_lin(lab), vec3<f32>(0.0));
+    return vec4<f32>(s, bayer4(t));
+}
+
+fn style_texel(c: vec2<i32>) -> vec3<f32> {
+    let a = texel_shade(c, probe_now());
+    let fade = st.probe_prev.w;
+    if fade >= 1.0 {
+        return a.rgb;
+    }
+    // Crossing a grid cell: the new grid comes in texel by texel, by the
+    // ordered dither of the new grid's texels.
+    if a.a < fade {
+        return a.rgb;
+    }
+    return texel_shade(c, probe_before()).rgb;
+}
+
 @fragment
 fn fragment(@builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(floor(pos.xy));
@@ -633,6 +810,7 @@ fn fragment(@builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>) -> @l
         case 5: { o = style_pixel(c); }
         case 6: { o = style_ligne(c, uv); }
         case 7: { o = style_photo(c, uv); }
+        case 8: { o = style_texel(c); }
         default: { o = col(c); }
     }
     return vec4<f32>(o, 1.0);

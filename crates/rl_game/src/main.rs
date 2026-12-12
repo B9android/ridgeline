@@ -136,7 +136,7 @@ pub struct Launch {
     pub replay: Option<String>,
     /// polish: play the game from a script of inputs (`--script file`).
     pub script: Option<String>,
-    /// art: `--style <polished|diorama|watercolour|engraving|pixel|ligne>`.
+    /// art: `--style <polished|diorama|watercolour|engraving|pixel|ligne|photo|texel>`.
     pub style: Option<String>,
     /// art: `--no-hud` hides the panels (style comparisons).
     pub no_hud: bool,
