@@ -37,9 +37,11 @@ mod fire;
 mod hud;
 mod input;
 mod landmarks;
+mod life;
 mod lore;
 mod menu;
 mod meshes;
+mod night;
 mod overlay;
 mod playtest;
 mod replay;
@@ -48,12 +50,14 @@ mod saves;
 mod sim_bridge;
 mod sky;
 mod terrain;
+mod ui_motion;
 mod towns;
 mod townsfolk;
 mod units;
 mod version;
 mod water;
 mod weather;
+mod weather_fx;
 mod works;
 
 use bevy::prelude::*;
@@ -238,6 +242,7 @@ impl Plugin for RidgelinePlugin {
                 command_ui::CommandUiPlugin,
             ))
             .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, townsfolk::TownsfolkPlugin))
+            .add_plugins((weather_fx::WeatherFxPlugin, night::NightPlugin, life::LifePlugin, ui_motion::plugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)

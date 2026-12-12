@@ -68,6 +68,7 @@ pub fn cloud_in(i: i32, j: i32, cover: f32) -> Option<(Vec2, f32, u32)> {
 }
 
 /// How much of the sky over point `q` (cloud-field metres) is cloud, 0..1.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn cover(q: Vec2, cover: f32) -> f32 {
     let cell = (q / CELL_M).floor();
     let mut d = 0.0f32;

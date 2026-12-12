@@ -76,6 +76,27 @@ fn cloud_cover(q: vec2<f32>, cover: f32) -> f32 {
     return d;
 }
 
+// graphics: rings spreading on a puddle where raindrops land: the slope
+// they put on the water, to bend its normal.
+fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let size = 0.7;
+    let base = floor(p / size);
+    var g = vec2(0.0);
+    for (var j = 0; j <= 1; j++) {
+        for (var i = 0; i <= 1; i++) {
+            let cell = base + vec2(f32(i), f32(j)) - 0.5;
+            let h = hash2(cell);
+            let centre = (cell + vec2(h, hash2(cell + 17.0)) * 0.8 + 0.1) * size;
+            let age = fract(t * 1.3 + h * 7.0);
+            let d = p - centre;
+            let dist = length(d);
+            let x = (dist - age * 0.35) * 28.0;
+            g = g + d / max(dist, 1e-3) * exp(-x * x) * (1.0 - age);
+        }
+    }
+    return g;
+}
+
 // How much cloud shadow falls on a render-space point, 0..strength.
 fn cloud_shade(p: vec3<f32>, sky: vec4<f32>, sun: vec4<f32>) -> f32 {
     if sun.w <= 0.0 || sun.y <= 0.02 {
@@ -287,6 +308,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let wet = weather.y * (1.0 - t);
         pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * (1.0 - 0.32 * wet), pbr_input.material.base_color.a);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.45, wet);
+        // graphics: after rain, mud between the grass and puddles standing in
+        // the flat hollows, dark and glassy, ringed by the drops still falling.
+        let dry_snow = 1.0 - weather.x;
+        let mud = smoothstep(0.45, 0.62, value_noise(w / 3.1 + vec2(11.0, 4.0)) * 0.7 + value_noise(w / 0.9) * 0.3)
+            * smoothstep(0.3, 0.75, wet) * dry_snow;
+        pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.20, 0.145, 0.095) * (0.85 + 0.3 * value_noise(w * 2.0)), mud * 0.6), pbr_input.material.base_color.a);
+        let pool = smoothstep(0.64, 0.71, value_noise(w / 5.5 + vec2(3.0, 7.0)) * 0.75 + value_noise(w / 1.6) * 0.25);
+        let puddle = pool * smoothstep(0.965, 0.99, up) * smoothstep(0.4, 0.85, wet) * dry_snow;
+        if puddle > 0.0 {
+            pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, vec3(0.07, 0.075, 0.08), puddle * 0.85), pbr_input.material.base_color.a);
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.06, puddle);
+            if weather.w > 0.0 {
+                let g = ripples(w, globals.time) * 0.35 * weather.w * puddle;
+                pbr_input.N = normalize(pbr_input.N + vec3(g.x, 0.0, -g.y));
+            }
+        }
         let drift = value_noise(xz / 9.0) * 0.5 + value_noise(xz / 37.0) * 0.5;
         let lies = smoothstep(0.55, 0.85, up + drift * 0.25);
         let fall = weather.x * lies;

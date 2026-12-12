@@ -138,6 +138,12 @@ fn windows(dark: &mut MeshBuilder, lit: &mut MeshBuilder, world: &World, origin:
                 // The front door takes the middle of the ground floor.
                 if side > 0.0 && y < base + 2.0 && i == n / 2 {
                     dark.cuboid(&t, Vec3::new(x, base + 1.0, z), Vec3::new(0.5, 1.0, 0.05), rgb(70, 48, 34));
+                    // graphics: a lamp beside the door of an inn, a town
+                    // house or the town hall, lit with the windows at dusk.
+                    if matches!(b.kind, BuildingKind::Inn | BuildingKind::Townhouse | BuildingKind::TownHall) {
+                        dark.cuboid(&t, Vec3::new(x + 0.85, base + 2.55, z + 0.1), Vec3::new(0.02, 0.06, 0.12), rgb(30, 28, 26));
+                        lit.cuboid(&t, Vec3::new(x + 0.85, base + 2.3, z + 0.2), Vec3::new(0.08, 0.13, 0.08), rgb(255, 255, 255));
+                    }
                     continue;
                 }
                 let on = (r >> (k % 60)) & 3 == 0;

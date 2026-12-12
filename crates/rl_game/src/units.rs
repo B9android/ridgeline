@@ -56,6 +56,9 @@ pub const TAG_STILL: u32 = 1 << 21;
 /// state, bits 24..30 the progress through the reload cycle.
 pub const TAG_DRILL_SHIFT: u32 = 22;
 pub const TAG_PROGRESS_SHIFT: u32 = 24;
+/// Folk, not soldiers: never drill. With it, bit 22 is a bivouac dance and
+/// bit 23 a skirt (see `pose` in figure.wesl).
+pub const TAG_FOLK: u32 = 1 << 31;
 
 /// The drill bits of a figure's tag.
 pub fn drill_bits(d: rl_sim::Drill) -> u32 {
@@ -74,7 +77,8 @@ const FALL_S: f32 = 0.7;
 /// for a quarter of a minute, not charging. Its men stand easy and fidget.
 pub fn at_ease(sim: &rl_sim::Sim, b: &rl_sim::Battalion) -> bool {
     let quiet = 60;
-    let since = |t: u64| t == u64::MAX || sim.tick.saturating_sub(t) > quiet;
+    // 0 and MAX both mean never.
+    let since = |t: u64| t == u64::MAX || t == 0 || sim.tick.saturating_sub(t) > quiet;
     since(b.volley_tick) && since(b.last_fire_in) && b.charge.is_none() && b.morale != rl_sim::Morale::Routing
 }
 

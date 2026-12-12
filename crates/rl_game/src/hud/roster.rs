@@ -4,7 +4,13 @@
 //! Below, headquarters: the general's intent, couriers and works.
 
 use super::{HudFonts, HudPointer, Tip, card::Hoverable, select_from_hud, set_text, show, theme::*, unit_pos};
-use crate::{AppState, GameSet, command_ui::Selection, input::PLAYER, sim_bridge::SimRes};
+use crate::{
+    AppState, GameSet,
+    command_ui::Selection,
+    input::PLAYER,
+    sim_bridge::SimRes,
+    ui_motion::{EaseFill, Flash, eased_gauge, glow_edge, spinner},
+};
 use bevy::{picking::events::PointerClick, prelude::*};
 use rl_sim::{Arm, Battalion, Morale, Sim};
 
@@ -35,6 +41,9 @@ enum Part {
 
 #[derive(Component)]
 struct RowOf(usize);
+/// motion: the rowel shown while orders ride to a row's unit.
+#[derive(Component)]
+struct Riding;
 
 fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
     let f = &*fonts;
@@ -72,9 +81,14 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     },
                     BackgroundColor(Color::NONE),
                     BorderColor::all(Color::NONE),
+                    // motion: a red edge beats while the unit runs.
+                    glow_edge(1.0),
+                    Flash::new(BAD.with_alpha(0.8), 1.0),
                 ))
                 .with_children(|r| {
                     arm_symbol(r, 22.0, (ArmFrame, Part::Symbol, RowOf(slot)));
+                    // motion: a turning rowel while orders ride to them.
+                    spinner(r, 11.0, INK_SOFT, (Riding, RowOf(slot)));
                     r.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_width: px(0), ..default() }).with_children(|c| {
                         c.spawn((Text::new(""), bold(&f.body, 15.0), TextColor(INK), Part::Name, RowOf(slot)));
                         c.spawn((label(&f.body, "", 12.0, INK_SOFT), Part::State, RowOf(slot)));
@@ -82,7 +96,7 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
                     r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, width: px(78), ..default() })
                         .with_children(|c| {
                             c.spawn((label(&f.body, "", 13.0, INK), Part::Men, RowOf(slot)));
-                            gauge(c, px(74), 5.0, GOOD, (Part::Fill, RowOf(slot)));
+                            eased_gauge(c, px(74), 5.0, GOOD, (Part::Fill, RowOf(slot)));
                             c.spawn((label(&f.body, "", 11.0, INK_SOFT), Part::Spirit, RowOf(slot)));
                         });
                 });
@@ -167,9 +181,10 @@ fn listed(sim: &Sim, sel: &Selection) -> (Vec<u32>, usize) {
 fn update(
     s: Res<SimRes>,
     sel: Res<Selection>,
-    mut rows: Query<(Entity, &mut Row, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut Tip, &mut super::Lore), Without<ArmFrame>>,
+    mut rows: Query<(Entity, &mut Row, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut Tip, &mut Flash, &mut super::Lore), Without<ArmFrame>>,
     mut texts: Query<(&Part, &RowOf, &mut Text, &mut TextColor)>,
-    mut fills: Query<(&Part, &RowOf, &mut Node, &mut BackgroundColor), (Without<Row>, Without<Text>, Without<ArmFrame>, Without<SymbolStroke>)>,
+    mut fills: Query<(&Part, &RowOf, &mut EaseFill, &mut BackgroundColor), (Without<Row>, Without<Text>, Without<ArmFrame>, Without<SymbolStroke>)>,
+    mut riding: Query<(&RowOf, &mut Node), (With<Riding>, Without<Row>, Without<ArmFrame>, Without<SymbolStroke>)>,
     symbols: Query<(Entity, &RowOf), With<ArmFrame>>,
     children: Query<&Children>,
     mut strokes: Query<(&SymbolStroke, &mut Node, &mut BackgroundColor), (Without<ArmFrame>, Without<Row>, Without<Part>)>,
@@ -180,7 +195,7 @@ fn update(
     let sim = &s.sim;
     let (ids, total) = listed(sim, &sel);
     let unit_of = |slot: usize| ids.get(slot).map(|&id| &sim.bns[id as usize]);
-    for (_, mut row, mut node, mut bg, mut border, mut tip, mut lore) in &mut rows {
+    for (_, mut row, mut node, mut bg, mut border, mut tip, mut flash, mut lore) in &mut rows {
         let b = unit_of(row.slot);
         row.unit = b.map(|b| b.id);
         show(&mut node, b.is_some());
@@ -208,6 +223,17 @@ fn update(
         if tip.0 != t {
             tip.0 = t;
         }
+        let running = b.morale == Morale::Routing;
+        if flash.beat != running {
+            flash.beat = running;
+            if !running {
+                flash.fire();
+            }
+        }
+    }
+    for (of, mut node) in &mut riding {
+        let on = unit_of(of.0).is_some_and(|b| sim.couriers.iter().any(|c| c.to == b.id));
+        show(&mut node, on);
     }
     for (part, of, mut text, mut color) in &mut texts {
         match part {
@@ -244,16 +270,13 @@ fn update(
             color.0 = c;
         }
     }
-    for (part, of, mut node, mut bg) in &mut fills {
+    for (part, of, mut fill, mut bg) in &mut fills {
         if *part != Part::Fill {
             continue;
         }
         let Some(b) = unit_of(of.0) else { continue };
         let frac = b.alive as f32 / b.men.max(1) as f32;
-        let w = percent(100.0 * frac);
-        if node.width != w {
-            node.width = w;
-        }
+        fill.set(frac, b.id as u64);
         let c = level_color(frac.min(b.cohesion.to_num::<f32>() + 0.3));
         if bg.0 != c {
             bg.0 = c;
