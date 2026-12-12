@@ -32,6 +32,7 @@ mod input;
 mod landmarks;
 mod menu;
 mod meshes;
+mod playtest;
 mod replay;
 mod sound;
 mod saves;
@@ -111,6 +112,8 @@ pub struct Launch {
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
     pub replay: Option<String>,
+    /// polish: play the game from a script of inputs (`--script file`).
+    pub script: Option<String>,
 }
 
 impl Launch {
@@ -126,7 +129,8 @@ impl Launch {
             },
             start_hour: get("--time").and_then(|s| s.parse().ok()),
             advance_s: get("--advance").and_then(|s| s.parse().ok()).unwrap_or(0),
-            cam_dist: num("--cam-dist", 140.0),
+            // polish: a campaign opens over the army, not beside one gun.
+            cam_dist: num("--cam-dist", if get("--scenario").as_deref() == Some("campaign") { 1800.0 } else { 140.0 }),
             cam_pitch: num("--cam-pitch", 0.36),
             cam_yaw: num("--cam-yaw", -0.9),
             focus_bn: get("--focus").and_then(|s| s.parse().ok()).unwrap_or(5),
@@ -150,6 +154,7 @@ impl Launch {
             sheet: get("--sheet"),
             oob: get("--oob"),
             replay: get("--replay"),
+            script: get("--script"),
         }
     }
 }
@@ -203,7 +208,8 @@ impl Plugin for RidgelinePlugin {
             .add_plugins((weather::WeatherPlugin, water::WaterPlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
-            .add_plugins(sound::SoundPlugin);
+            .add_plugins(sound::SoundPlugin)
+            .add_plugins(playtest::PlaytestPlugin);
     }
 }
 

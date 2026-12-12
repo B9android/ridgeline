@@ -35,6 +35,7 @@ impl Plugin for CommandUiPlugin {
             .init_resource::<EventLog>()
             .init_resource::<Menu>()
             .init_resource::<Outcome>()
+            .init_resource::<Hurry>()
             .add_systems(OnEnter(AppState::Battle), remember_homes)
             .add_systems(Update, (menus, select_units).chain().in_set(GameSet::Input))
             .add_systems(Update, (watch_events, check_outcome).chain().in_set(GameSet::Sync))
@@ -56,6 +57,41 @@ pub struct EventLog {
     towns: usize,
     captured: u64,
     in_contact: bool,
+    /// polish: what was last seen of the quieter news (works dug, enemy
+    /// sighted, regiments raised, buildings finished, doctrine points), so
+    /// that each change is told once. `None` until the first look.
+    quiet: Option<QuietNews>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct QuietNews {
+    works_done: usize,
+    enemy_seen: bool,
+    units: usize,
+    built: usize,
+    points: u32,
+}
+
+impl QuietNews {
+    fn of(sim: &rl_sim::Sim) -> QuietNews {
+        let c = sim.campaign.as_ref();
+        QuietNews {
+            works_done: sim.works.iter().filter(|w| w.side == PLAYER && w.complete()).count(),
+            // In a battle the enemy is in view from the first tick.
+            enemy_seen: c.is_none() || !sim.belief[PLAYER.idx()].is_empty(),
+            units: sim.bns.iter().filter(|b| b.side == PLAYER).count(),
+            built: c.map_or(0, |c| c.towns.iter().filter(|t| t.owner == Some(PLAYER)).map(|t| t.built.iter().filter(|&&b| b).count()).sum()),
+            points: c.map_or(0, |c| c.purse[PLAYER.idx()].points),
+        }
+    }
+}
+
+/// polish: "until something happens" (the `.` key): the clock runs at full
+/// speed and the next dispatch stops it, at the speed it had before.
+#[derive(Resource, Default)]
+pub struct Hurry {
+    /// The speed to return to; `Some` while hurrying.
+    pub back_to: Option<f32>,
 }
 
 impl EventLog {
@@ -133,6 +169,19 @@ fn unit_at(s: &SimRes, x: f32, y: f32) -> Option<u32> {
         .map(|(id, ..)| id)
 }
 
+/// polish: a left-drag on the field: where it started (window px).
+#[derive(Default)]
+struct Drag {
+    from: Option<Vec2>,
+}
+
+/// polish: the rubber band drawn while dragging.
+#[derive(Component)]
+struct BandBox;
+
+/// Further than this (logical px) and a left press is a drag, not a click.
+const DRAG_PX: f32 = 6.0;
+
 fn select_units(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -143,18 +192,85 @@ fn select_units(
     bp: Res<Blueprint>,
     hud: Res<crate::hud::HudPointer>,
     mut sel: ResMut<Selection>,
+    mut drag: Local<Drag>,
+    mut band: Query<&mut Node, With<BandBox>>,
+    mut commands: Commands,
 ) {
     if keys.just_pressed(KeyCode::Tab) {
         sel.units = s.sim.bns.iter().filter(|b| b.side == PLAYER && b.alive > 0).map(|b| b.id).collect();
     }
     sel.units.retain(|&id| s.sim.bns[id as usize].alive > 0);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+    let cursor = windows.single().ok().and_then(|w| w.cursor_position());
+    // polish: drag a box over the field to select every unit of ours in it
+    // (Shift adds them). Alt + drag orbits the camera instead.
+    if mouse.just_pressed(MouseButton::Left) && !hud.block_left && bp.kind.is_none() && !alt {
+        drag.from = cursor;
+    }
+    if let (Some(a), Some(b)) = (drag.from, cursor) {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let dragging = mouse.pressed(MouseButton::Left) && a.distance(b) > DRAG_PX;
+        if band.is_empty() {
+            commands.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    border: UiRect::all(px(1)),
+                    display: Display::None,
+                    ..default()
+                },
+                BorderColor::all(Color::srgba(1.0, 0.85, 0.3, 0.9)),
+                BackgroundColor(Color::srgba(1.0, 0.85, 0.3, 0.08)),
+                Pickable::IGNORE,
+                GlobalZIndex(30),
+                BandBox,
+                Name::new("hud: selection box"),
+            ));
+        }
+        for mut n in &mut band {
+            n.display = if dragging { Display::Flex } else { Display::None };
+            n.left = px(lo.x);
+            n.top = px(lo.y);
+            n.width = px(hi.x - lo.x);
+            n.height = px(hi.y - lo.y);
+        }
+        if mouse.just_released(MouseButton::Left) {
+            drag.from = None;
+            if a.distance(b) > DRAG_PX
+                && let Ok((cam, gt)) = cams.single()
+            {
+                let inside: Vec<u32> = s
+                    .sim
+                    .bns
+                    .iter()
+                    .filter(|u| u.side == PLAYER && u.alive > 0)
+                    .filter(|u| {
+                        let (x, y) = u.pos.to_f32();
+                        let p = to3(&origin, x, y, s.sim.world.height_f32(x, y).max(0.0) + 1.0);
+                        cam.world_to_viewport(gt, p).is_ok_and(|v| v.cmpge(lo).all() && v.cmple(hi).all())
+                    })
+                    .map(|u| u.id)
+                    .collect();
+                if !shift {
+                    sel.units.clear();
+                }
+                for id in inside {
+                    if !sel.units.contains(&id) {
+                        sel.units.push(id);
+                    }
+                }
+            }
+            for mut n in &mut band {
+                n.display = Display::None;
+            }
+        }
+    }
     // Left-click places blueprints in build mode; otherwise it selects.
     // A click on the HUD is the HUD's.
-    if bp.kind.is_some() || !mouse.just_pressed(MouseButton::Left) || hud.block_left {
+    if bp.kind.is_some() || !mouse.just_pressed(MouseButton::Left) || hud.block_left || alt {
         return;
     }
     let Some((x, y)) = cursor_ground(&windows, &cams, &s.sim.world, &origin) else { return };
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     match (unit_at(&s, x, y), shift) {
         (Some(id), true) => {
             if let Some(i) = sel.units.iter().position(|&u| u == id) {
@@ -167,6 +283,24 @@ fn select_units(
         (None, false) => sel.units.clear(),
         (None, true) => {}
     }
+}
+
+/// polish: the enemy unit under the cursor: its block, or within 40 m of
+/// its centre.
+pub fn enemy_at(s: &SimRes, x: f32, y: f32) -> Option<u32> {
+    let p = Vec2::new(x, y);
+    s.sim
+        .bns
+        .iter()
+        .filter(|b| b.side != PLAYER && b.alive > 0)
+        .map(|b| {
+            let c = Vec2::from(b.pos.to_f32());
+            let reach = (b.slots.line_frontage().to_num::<f32>() / 2.0).max(40.0);
+            (b.id, c.distance(p), reach)
+        })
+        .filter(|&(_, d, reach)| d < reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, ..)| id)
 }
 
 /// Rings under the selected units, and a line from each to where it is
@@ -197,7 +331,7 @@ fn draw_orders(s: Res<SimRes>, sel: Res<Selection>, origin: Res<Origin>, mut giz
 }
 
 /// Towns taken, units breaking, couriers lost and first contact.
-fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>) {
+fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>, mut hurry: ResMut<Hurry>) {
     let t = s.sim.time_of_day_s();
     let sim = &s.sim;
     let mut new = Vec::new();
@@ -232,10 +366,32 @@ fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>) {
         new.push("A courier was taken: his order never arrived".into());
         log.captured = sim.captured;
     }
+    // polish: the quieter news, so the clock never runs past it unseen.
+    let now = QuietNews::of(sim);
+    if let Some(was) = log.quiet {
+        if now.works_done > was.works_done {
+            new.push("Our works are finished".into());
+        }
+        if now.enemy_seen && !was.enemy_seen {
+            new.push("Our scouts report the enemy".into());
+        }
+        if now.units > was.units {
+            let b = sim.bns.iter().rev().find(|b| b.side == PLAYER);
+            new.push(format!("{} is raised and joins the army", b.map_or("A new regiment", |b| b.name.as_str())));
+        }
+        if now.built > was.built {
+            new.push("A building is finished".into());
+        }
+        if now.points > was.points {
+            new.push("A doctrine point to spend (Y)".into());
+        }
+    }
+    log.quiet = Some(now);
     // First contact: men are on the ground within reach of each other.
     let contact = sim.bns.iter().any(|b| b.target.is_some() || b.charge.is_some());
     let first = contact && !log.in_contact;
     log.in_contact = contact;
+    let news = !new.is_empty() || first;
     for line in new {
         log.push(t, line);
     }
@@ -244,6 +400,11 @@ fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>) {
         if s.speed > 4.0 {
             s.speed = 4.0;
         }
+    }
+    // polish: a dispatch ends a hurry: the clock stops so it can be read.
+    if news && let Some(back) = hurry.back_to.take() {
+        s.speed = if first { back.min(4.0) } else { back };
+        s.paused = true;
     }
 }
 

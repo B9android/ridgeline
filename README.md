@@ -55,6 +55,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--divisions N` | Campaign: divisions in each corps (default 2) |
 | `--oob file` | M7: fight the battle an order-of-battle file describes (`rl_cli oob new` writes one to edit) |
 | `--replay file` | M7: watch a save as a replay: the free camera, Space and + / - as usual, `[` / `]` jump five minutes back or forward (Shift: half an hour), Home and End; the bar checks the state hash when the replay reaches the end of the save |
+| `--script file` | Play from a script of mouse and key input with screenshots, e.g. under `xvfb-run` (see `crates/rl_game/src/playtest.rs`): play-tests of whole interactions without a person at the keys |
 | `--screenshot out.png [--frames N]` | Render N frames, save a screenshot and exit (works headless under `xvfb-run` with Mesa's software Vulkan). `tools/shots.sh out_dir` renders the whole visual regression set |
 
 ### Controls
@@ -64,10 +65,12 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | WASD or arrows | Pan |
 | Q / E | Rotate |
 | R / F | Tilt |
-| Mouse wheel | Zoom from 12 m to 30 km: figures under 600 m, unit blocks above, a hand-drawn survey map from 1.5 km |
+| Mouse wheel | Zoom from 12 m to 30 km (about 25 notches), easing there and toward the ground under the cursor: figures under 600 m, unit blocks above, a hand-drawn survey map from 1.5 km |
+| Middle-drag (or Alt + left-drag) | Orbit: across turns, up and down tilts |
 | Left-click | Select a French unit; Shift+click adds or removes one; a click on open ground clears. Selected units show a ring and a line to where they are going |
+| Left-drag | Box-select every unit of ours inside (Shift adds) |
 | Tab | Select the whole army |
-| Right-click | March the selected units (the army's foot when nothing is selected) to that point, keeping their places (orders ride by courier unless the general is within earshot) |
+| Right-click | March the selected units (the army's foot when nothing is selected) to that point, keeping their places (orders ride by courier unless the general is within earshot). On an enemy unit: the horse charge it and the rest march at it |
 | J | Your general attacks the point under the cursor |
 | L | Your general holds a line through the cursor and digs in |
 | K | The selected horse (or all horse) charge the enemy unit nearest the cursor |
@@ -77,7 +80,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | 1 / 2 / 3 | Line, column or square, for the selected foot (or all foot) |
 | H | Halt the selection (or all foot) |
 | B | Cycle the field works your doctrines unlock; left-click places one facing the enemy and sends the nearest idle selected battalion (or any) to dig it. Works go within 1 km of your troops. Esc cancels. |
-| Space | Pause |
+| Space | Pause. The top bar's **until news** button runs the clock flat out until the next dispatch (contact, a rout, a town, works finished, a regiment raised, a building done, a doctrine point, the enemy sighted), then pauses to read it |
 | + / - | Time compression (x0.25 to x2048). The HUD shows the speed the game is really keeping up; first contact drops it to x4 |
 | T | Tilt-shift depth of field on or off |
 | Y | Campaign: the doctrine menu. Number keys adopt one; Esc closes |
