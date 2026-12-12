@@ -16,6 +16,8 @@
 //! Y school of war (doctrine trees) | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).
 //!
+//! `--version` prints the build's version and git commit (also shown in the
+//! bottom-left corner of the window and in its title).
 //! `--screenshot out.png [--frames N]` renders N battle frames, saves, exits.
 //! `--weather rain` (clear, cloudy, overcast, rain, storm, snow, fog, or
 //! changing) sets the sky; `--look x,y` centres the view on a world point.
@@ -44,6 +46,7 @@ mod sky;
 mod terrain;
 mod towns;
 mod units;
+mod version;
 mod water;
 mod weather;
 mod works;
@@ -214,11 +217,16 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)
-            .add_plugins(art_style::ArtStylePlugin);
+            .add_plugins(art_style::ArtStylePlugin)
+            .add_plugins(version::VersionPlugin);
     }
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("Ridgeline {}", version::version_string());
+        return;
+    }
     App::new()
         .insert_resource(Launch::from_args())
         .insert_resource(ClearColor(Color::BLACK))
