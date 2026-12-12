@@ -61,6 +61,8 @@ struct Streamer {
     origin: Origin,
     chunks: Vec<Chunk>,
     flat: Handle<StandardMaterial>,
+    /// graphics: the trees' material, which bends them in the wind.
+    leaves: Handle<crate::clouds::FoliageMaterial>,
 }
 
 /// Distance from a point to the nearest point of a chunk, metres.
@@ -96,6 +98,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut waters: ResMut<Assets<WaterMaterial>>,
     mut grounds: ResMut<Assets<crate::bands::GroundMaterial>>,
+    mut foliage: ResMut<Assets<crate::clouds::FoliageMaterial>>,
     sim: Res<crate::sim_bridge::SimRes>,
     launch: Res<crate::Launch>,
     origin: Res<Origin>,
@@ -115,6 +118,9 @@ fn setup(
         ..default()
     });
 
+    let leaves = crate::clouds::foliage_material(&mut foliage);
+    commands.insert_resource(crate::clouds::Foliage(leaves.clone()));
+
     // The first view is built here, in full, so the first frame is complete.
     let size = world.size_m() as f32;
     let n = (size / CHUNK_M).ceil() as i32;
@@ -131,7 +137,7 @@ fn setup(
             let mesh = chunk_mesh(&world, &origin, x0, y0, spacing);
             let ground = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(ground.clone()))).id();
             let trees = if d < TREES_IN_M {
-                tree_mesh(&world, &origin, x0, y0).map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(flat.clone()), TreeChunk)).id())
+                tree_mesh(&world, &origin, x0, y0).map(|m| commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(leaves.clone()), TreeChunk)).id())
             } else {
                 None
             };
@@ -149,7 +155,7 @@ fn setup(
     spawn_water(&mut commands, &mut meshes, &mut waters, &world, &origin);
     spawn_roads(&mut commands, &mut meshes, &flat, &world, &origin);
     crate::landmarks::spawn_landmarks(&mut commands, &mut meshes, &mut materials, &flat, &world, &origin);
-    commands.insert_resource(Streamer { world, origin: *origin, chunks, flat });
+    commands.insert_resource(Streamer { world, origin: *origin, chunks, flat, leaves });
 }
 
 /// Trees, so the zoom bands can hide them on the map.
@@ -195,7 +201,7 @@ fn stream(
             if let Some(mesh) = check_ready(task) {
                 c.tree_task = None;
                 if let Some(mesh) = mesh {
-                    let e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(st.flat.clone()), TreeChunk)).id();
+                    let e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(st.leaves.clone()), TreeChunk)).id();
                     c.trees = Some(e);
                 }
             } else {
@@ -588,6 +594,7 @@ fn tree_mesh(world: &World, origin: &Origin, x0: f32, y0: f32) -> Option<Mesh> {
                 continue;
             }
             let h = world.height_f32(x, y);
+            let first = mb.pos.len();
             if g == Ground::Orchard {
                 // Fruit trees in rows on the grid itself, small and round.
                 let (ox, oy) = ((gx as f32 + 0.5) * step, (gy as f32 + 0.5) * step);
@@ -596,6 +603,7 @@ fn tree_mesh(world: &World, origin: &Origin, x0: f32, y0: f32) -> Option<Mesh> {
                 mb.cuboid(&Transform::from_translation(base), Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.15, 0.9, 0.15), rgb(84, 62, 44));
                 let bloom = if (h0 >> 50).is_multiple_of(5) { rgb(120, 128, 60) } else { rgb(82, 116, 50) };
                 mb.blob(base + Vec3::Y * 2.6, Vec3::new(1.9, 1.5, 1.9), 0.0, bloom);
+                bend(&mut mb, first, base.y, 4.2);
                 continue;
             }
             let base = to3(origin, x, y, h - 0.2);
@@ -618,7 +626,16 @@ fn tree_mesh(world: &World, origin: &Origin, x0: f32, y0: f32) -> Option<Mesh> {
                 let c = tint(rgb(70, 104, 48));
                 mb.blob(base + Vec3::Y * 7.5 * scale, Vec3::new(4.6, 4.2, 4.6) * scale, rot, c);
             }
+            bend(&mut mb, first, base.y, 12.0 * scale);
         }
     }
     if mb.pos.is_empty() { None } else { Some(mb.build()) }
+}
+
+/// graphics: mark how far up its tree each vertex since `first` is, in the
+/// vertex alpha, for the wind in `foliage.wesl`: 0 at the foot, 1 at `tall`.
+fn bend(mb: &mut MeshBuilder, first: usize, foot: f32, tall: f32) {
+    for k in first..mb.pos.len() {
+        mb.col[k][3] = ((mb.pos[k][1] - foot) / tall).clamp(0.0, 1.0);
+    }
 }

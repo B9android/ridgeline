@@ -88,6 +88,13 @@ pub struct Survey {
     /// field and town patterns in world space.
     #[uniform(102)]
     pub origin: Vec4,
+    /// graphics: clouds, sun and wind (see `clouds::SkyState::uniforms`).
+    #[uniform(103)]
+    pub sky: Vec4,
+    #[uniform(104)]
+    pub sun: Vec4,
+    #[uniform(105)]
+    pub wind: Vec4,
 }
 
 impl MaterialExtension for Survey {
@@ -105,7 +112,7 @@ pub struct Ground(pub Handle<GroundMaterial>);
 pub fn ground_material(materials: &mut Assets<GroundMaterial>) -> Handle<GroundMaterial> {
     materials.add(GroundMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.93, reflectance: 0.18, ..default() },
-        extension: Survey { map: Vec4::new(0.0, 10.0, 1.2, 0.0), weather: Vec4::new(0.0, 0.0, 10_000.0, 0.0), origin: Vec4::ZERO },
+        extension: Survey { map: Vec4::new(0.0, 10.0, 1.2, 0.0), weather: Vec4::new(0.0, 0.0, 10_000.0, 0.0), origin: Vec4::ZERO, ..default() },
     })
 }
 

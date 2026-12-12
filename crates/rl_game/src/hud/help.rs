@@ -24,7 +24,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Space  + -", "pause, faster, slower"),
     ("WASD  Q E  R F", "pan, turn, tilt; the wheel zooms"),
     ("T", "tilt-shift focus on or off"),
-    ("Y", "doctrine and drill"),
+    ("Y", "school of war: the doctrine trees"),
     ("P", "campaign: works at the town nearest the cursor"),
     ("U  I  O", "campaign: raise foot, horse, guns"),
     ("C  N", "campaign: the map; the army (raise, rename)"),

@@ -21,14 +21,27 @@ pub fn fx(num: i64, den: i64) -> Fx {
 }
 
 /// Square root of a non-negative fixed-point value: exactly `Fx::sqrt`
-/// (the floor of the true root, to the last bit), computed with integer
-/// `u128::isqrt`, which is two to three times faster. Soldiers' steps take
-/// a square root each, so this is most of a resolved battle's time.
+/// (the floor of the true root, to the last bit), but much faster.
+/// Soldiers' steps take a square root each, so this is a large part of a
+/// resolved battle's time. The float only seeds the guess; the integer
+/// correction makes the result exact on every machine
+/// (`integer_sqrt_matches_fixed_sqrt` checks it against `Fx::sqrt`).
 #[inline]
 pub fn isqrt_fx(v: Fx) -> Fx {
     let raw = v.to_bits();
     assert!(raw >= 0, "square root of negative number");
-    Fx::from_bits((((raw as u128) << 32).isqrt()) as i64)
+    let n = (raw as u128) << 32;
+    // A float's root is within a step or two of the integer root; integer
+    // steps then make it exact (the floor), so the result is the same on
+    // every machine. Several times faster than `u128::isqrt`.
+    let mut r = (n as f64).sqrt() as u128;
+    while r * r > n {
+        r -= 1;
+    }
+    while (r + 1) * (r + 1) <= n {
+        r += 1;
+    }
+    Fx::from_bits(r as i64)
 }
 
 #[inline]
