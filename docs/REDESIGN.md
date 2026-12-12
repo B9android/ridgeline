@@ -1,5 +1,7 @@
 # Ridgeline, reimagined
 
+> **Status, December 2026.** Part 1 is history: it describes the prototype this repo replaced. Part 2 is the design reasoning, still the reference for exit tests. The current concept is the one page in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan from here is [`ROADMAP.md`](ROADMAP.md); where they differ from this file, they win.
+
 Two parts. Part 1 is a critique of the current prototype (the std-only Rust sim with a browser client, v1.0 "grand campaign"). Part 2 is a from-scratch design for a Bevy version that puts the simulation and the visuals first.
 
 Target stack: **Rust 1.100, Bevy 0.20.1** (current stable as of December 2026). The starter workspace that goes with this document is in `ridgeline-bevy/`.
@@ -410,9 +412,11 @@ Only `rl_game` depends on Bevy. The sim crates have small, stable dependencies: 
 | M8 | **Fog of war for marshals** (added in M6; done) | Marshals plan on belief (scouts, reports, rumour) instead of the true positions, and their orders to corps ride as dispatches that can be late or taken. Cavalry screens matter. A marshal acting on belief wins at least 40% of campaigns against one that sees everything, and loses more when its cavalry is gone *Done. The marshal plans on its officers' reports only, and its orders ride as dispatches (the milestones thread). Against the old marshal that reads the truth: 2 of 2 finished campaigns won (series cut short). Against a passive player: capital taken on 7 of 8 islands, days 1.6 to 6.1. Still open: cavalry screens as a deliberate tactic, and corps of one side coordinating* |
 | M9 | **Operational speed and the 60 km island** (added in M6; done) | An operational step for quiet days (aggregates move by road segment, the hourly economy runs without the battle systems), several corps per side, the design-size island. A 30-day campaign on a 60 km island runs headless in under a minute when no battle is fought, and battles stay as they are. *30 quiet days, three corps a side, on the 60 km island in 5.6 s (37.6 s with building the island). Quiet steps cover a minute; columns re-route round jams; baggage trains, bread, shoes, forced marches, stragglers and gun teams are in* |
 | M10 | **Campaign screens and sound** (added in M6; done) | A campaign map screen, the army builder (raise, name and dress regiments, spend doctrine points), save and load from menus, and audio: musketry, guns, drums and the field. A new player starts, plays, saves and resumes a campaign without the command line. *Screens, menus and saves from the UI work; sound synthesised in code (volleys, guns, drums, the field), coats and the M9 march orders in the army sheet, corps on the campaign page. A campaign launched as the menu does, played, saved and loaded through the game's own paths resumes to the same hash. The synthesised sound is a placeholder: a full audio overhaul is on the long-term roadmap under M17* |
-| M11 | **Doctrine and technology trees, full** (in progress) | All eight branches, a tree screen with each unlock's physical effect, five or more paths at 40-60% against the field, a test per unlock. *Tree, mechanics, screen and tests done; each of the five paths leads its own measure; in an 8-seed run fire (66%) and shock (31%) fall outside 40-60%, and the 50-seed run is still to do* |
+| M11 | **Doctrine and technology trees, full** (built; 50-seed run to do) | All eight branches, a tree screen with each unlock's physical effect, five or more paths at 40-60% against the field, a test per unlock. *Tree, mechanics, screen and tests done; each of the five paths leads its own measure; in an 8-seed run fire (66%) and shock (31%) fall outside 40-60%, and the 50-seed run is still to do* |
 
 Every milestone keeps the determinism suite and a performance budget green. A new system needs an exit criterion before work starts.
+
+After M11 the numbered milestones are grouped into depth-first slices; see [`ROADMAP.md`](ROADMAP.md) for the order.
 
 ### 2.9 Rules for agents working on this repo
 

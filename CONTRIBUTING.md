@@ -13,6 +13,14 @@ Several threads work on Ridgeline at once (milestones, enemy AI, UI, graphics, a
 
 Long-running work that is not ready for `main` (like the art styles comparison) can live on its own branch, kept rebased on `main`.
 
+## What to work on
+
+The plan is depth first: see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+- A new feature must serve a pillar *and* the current slice. Otherwise it goes on the list for its slice.
+- Every pull request names its slice (or "none" for fixes, tests and docs). The pull request template asks for it.
+- Only one branch at a time changes `rl_sim` behaviour. If yours moves the golden hashes, say why in the pull request.
+
 ## Test tiers
 
 **Read [`docs/TESTING.md`](docs/TESTING.md)**: which tier to run for which change, golden hashes (and re-blessing them), snapshots, parallel seeds, and profiling a slow run.
