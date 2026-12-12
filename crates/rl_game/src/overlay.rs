@@ -118,14 +118,14 @@ impl Kind {
                 (HUNGRY, "Hungry: nothing to eat; men straggle"),
             ],
             Kind::Ground => &[
-                (GOOD_GOING, "Good going: roads and bridges"),
+                (GOOD_GOING, "Quick going: roads and bridges (open fields are left clear)"),
                 (SLOW_GOING, "Slow going: woods, marsh, rock, mud"),
                 (WATER, "Water: impassable but at bridges and fords"),
                 (COVER, "Hatched: cover from fire (woods, towns, walls)"),
             ],
             Kind::Sight => &[(HIDDEN, "Dimmed: none of ours can see here"), (ENEMY, "The enemy as last reported (fades with age)")],
             Kind::Fire => &[
-                (OURS, "Our fire reaches (darker: canister)"),
+                (OURS, "Our fire reaches (pale: round shot only; deep: musket and canister)"),
                 (THEIRS, "The enemy's fire reaches, as reported"),
                 (KILLING, "Both: the killing ground"),
             ],
@@ -146,7 +146,7 @@ impl Kind {
 const FED: [u8; 3] = [64, 140, 56];
 const FORAGE: [u8; 3] = [214, 178, 76];
 const HUNGRY: [u8; 3] = [184, 48, 36];
-const GOOD_GOING: [u8; 3] = [246, 236, 206];
+const GOOD_GOING: [u8; 3] = [250, 226, 150];
 const SLOW_GOING: [u8; 3] = [112, 72, 38];
 const WATER: [u8; 3] = [54, 100, 168];
 const COVER: [u8; 3] = [30, 84, 40];
@@ -456,33 +456,37 @@ impl Snapshot {
     fn paint(self) -> Painted {
         let cell = self.size / N as f32;
         let mut rgba = vec![0u8; N * N * 4];
-        let mut class = vec![0i32; N * N];
+        // Four samples a texel: their average gives soft edges, and where
+        // they disagree on the class a boundary runs through the texel, so
+        // the ink line follows it closely (class i32::MIN is never inked).
+        const SUB: [(f32, f32); 4] = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
         for j in 0..N {
             for i in 0..N {
-                let p = Vec2::new(self.x0 + (i as f32 + 0.5) * cell, self.y0 + (j as f32 + 0.5) * cell);
-                let (c, a, k) = self.texel(p, i, j, cell);
-                let o = (j * N + i) * 4;
-                rgba[o..o + 3].copy_from_slice(&c);
-                rgba[o + 3] = a;
-                class[j * N + i] = k;
-            }
-        }
-        // Inked edges between classes (class i32::MIN: never inked).
-        for j in 0..N {
-            for i in 0..N {
-                let k = class[j * N + i];
-                if k == i32::MIN {
-                    continue;
-                }
-                let edge = (i + 1 < N && class[j * N + i + 1] != k && class[j * N + i + 1] != i32::MIN)
-                    || (j + 1 < N && class[(j + 1) * N + i] != k && class[(j + 1) * N + i] != i32::MIN);
-                if edge {
-                    let o = (j * N + i) * 4;
-                    for c in &mut rgba[o..o + 3] {
-                        *c = (*c as f32 * 0.35 + 40.0 * 0.4) as u8;
+                let (mut sum, mut alpha) = ([0.0f32; 3], 0.0f32);
+                let mut classes = [0i32; 4];
+                for (k, (dx, dy)) in SUB.iter().enumerate() {
+                    let p = Vec2::new(self.x0 + (i as f32 + dx) * cell, self.y0 + (j as f32 + dy) * cell);
+                    let (c, a, cl) = self.texel(p, i, j, cell);
+                    let a = a as f32 / 255.0;
+                    for (s, c) in sum.iter_mut().zip(c) {
+                        *s += c as f32 * a;
                     }
-                    rgba[o + 3] = rgba[o + 3].max(215);
+                    alpha += a;
+                    classes[k] = cl;
                 }
+                let inked: Vec<i32> = classes.iter().copied().filter(|&c| c != i32::MIN).collect();
+                let edge = inked.windows(2).any(|w| w[0] != w[1]);
+                let o = (j * N + i) * 4;
+                let mut c = if alpha > 0.0 { sum.map(|s| s / alpha) } else { [0.0; 3] };
+                let mut a = alpha / 4.0;
+                if edge {
+                    c = c.map(|v| v * 0.3 + 14.0);
+                    a = a.max(0.85);
+                }
+                for k in 0..3 {
+                    rgba[o + k] = c[k].clamp(0.0, 255.0) as u8;
+                }
+                rgba[o + 3] = (a * 255.0).clamp(0.0, 255.0) as u8;
             }
         }
         Painted { kind: self.kind, rect: Vec4::new(self.x0, self.y0, self.size, 0.0), rgba }
@@ -514,19 +518,27 @@ impl Snapshot {
                 if going <= 10 || water {
                     return (WATER, 150, 0);
                 }
-                let t = ((going as f32 - 30.0) / 85.0).clamp(0.0, 1.0);
-                let mut c = mix(SLOW_GOING, GOOD_GOING, t);
-                let mut a = (150.0 - t * 40.0) as u8;
+                // Ordinary going (fields, grass) is left clear: only roads,
+                // which are quicker, and bad going, which is slower, are coloured.
+                let (mut c, mut a) = if going >= 108 {
+                    (GOOD_GOING, 200u8)
+                } else if going >= 80 {
+                    ([0; 3], 0u8)
+                } else {
+                    let t = ((80.0 - going as f32) / 55.0).clamp(0.0, 1.0);
+                    (SLOW_GOING, (70.0 + t * 120.0) as u8)
+                };
                 let cover = w.cover_percent(pv);
                 // Diagonal hatching where there is cover, heavier for more.
                 if cover >= 15 && (i + j) % if cover >= 50 { 3 } else { 4 } == 0 {
                     c = COVER;
-                    a = 200;
+                    a = 210;
                 }
                 let class = match going {
                     0..=59 => 1,
-                    60..=99 => 2,
-                    _ => 3,
+                    60..=79 => 2,
+                    80..=107 => 3,
+                    _ => i32::MIN,
                 };
                 (c, a, class)
             }
@@ -550,7 +562,8 @@ impl Snapshot {
                     if !s.all_round && d > 20.0 && to.dot(s.facing) < 0.5 {
                         continue;
                     }
-                    let level = if d < s.canister { 2 } else { 1 };
+                    // Muskets and canister are deadly (2); round shot alone, less so (1).
+                    let level = if s.canister == 0.0 || d < s.canister { 2 } else { 1 };
                     if s.ours {
                         ours = ours.max(level);
                     } else {
@@ -563,7 +576,7 @@ impl Snapshot {
                     (0, _) => THEIRS,
                     _ => KILLING,
                 };
-                let a = 60 + 70 * ours.max(theirs);
+                let a = [0, 80, 165][ours.max(theirs) as usize];
                 (c, a, (ours as i32) * 3 + theirs as i32)
             }
             Kind::Hold => {
@@ -631,10 +644,6 @@ fn line_of_sight(w: &World, a: Vec2, b: Vec2) -> bool {
         }
     }
     !w.sight_blocked(fx(a), fx(b), Fx::from_num(eye))
-}
-
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    std::array::from_fn(|k| (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t) as u8)
 }
 
 pub fn srgb(c: [u8; 3]) -> Color {

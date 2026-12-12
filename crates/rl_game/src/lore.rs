@@ -471,7 +471,7 @@ pub static ENTRIES: &[Entry] = &[
         Overlays,
         "Ground Map",
         "How fast men move, and where they find cover.",
-        "Pale: good going (roads). Darker brown: slow going. Blue: impassable water. Green hatching: cover (woods, towns). Mud and snow darken the whole map.",
+        "Gold: quick going (roads and bridges). Clear: ordinary fields and grass. Brown, darker for worse: slow going (woods, marsh, rock, deep mud). Blue: water, impassable but at bridges and fords. Green hatching: cover from fire (woods, towns, walls).",
         "Military surveyors drew roads, fords and woods before they drew anything else."
     ),
     e!(
@@ -487,7 +487,7 @@ pub static ENTRIES: &[Entry] = &[
         Overlays,
         "Fire Map",
         "Where muskets and guns reach: blue ours, red the enemy's as reported.",
-        "Pale bands show musket reach in front of each unit and round-shot reach around guns; the darker inner bands are canister. Where blue and red overlap is the killing ground.",
+        "Deep colour: musket reach in front of each battalion, and canister around the guns. Pale colour: where only round shot reaches. Blue is ours, red the enemy as reported; where they overlap is the killing ground.",
         "Officers judged ranges by eye; a good one knew to the pace where his guns could reach."
     ),
     e!(
