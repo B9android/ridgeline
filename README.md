@@ -245,16 +245,16 @@ Most of M10's screens were built by the UI work: the main menu starts a campaign
 
 ## What M11 adds: the full doctrine tree
 
-Every one of the eight branches now has doctrines (31 in all), and every doctrine does something in the sim. The doctrine sheet (Y) shows each one's effect as numbers, before and after ("Form square: 45 s -> 29 s").
+Every one of the eight branches now has doctrines (32 in all), and every doctrine does something in the sim. The doctrine sheet (Y) shows each one's effect as numbers, before and after ("Form square: 45 s -> 29 s").
 
-- **Cavalry** (new branch): *Rally on the trumpet* (a squadron that wins a charge re-forms in 15 s, not 30), *Cuirassiers* (three-fifths more weight in the charge), *Lancers* (a wall of bayonets turns horses away 30% less often).
+- **Cavalry** (new branch): *Rally on the trumpet* (a squadron that wins a charge re-forms in 15 s, not 30), *Cuirassiers* (twice the weight in the charge), *Lancers* (a wall of bayonets turns horses away half as often), *Charge at the trot* (squadrons ride to the start line at 5.6 m/s, not 3.5, so fewer are shot to pieces before they get there).
 - **Skirmish screens are real** (`light_screen`): beyond musket range, a battalion's light company (a sixth of its men) fires aimed shots, at half the volley's spread, out to 250 m. *Open order* sends two companies. *Rifle companies* give the screen rifles: 300 m, aim twice as tight again, loading 2.4 times slower. Squares have no screen.
 - **Horse artillery is real** (`art_horse`): batteries move at 3.5 m/s off the road, not 0.8.
 - **The corps system is real** (`staff_corps`): with it, each corps commander sends orders from his own headquarters. Without it, every order rides from the army's headquarters.
 - **Staff**: *Chief of staff* (officers turn reports into orders in 60% of the time) and *Semaphore line* (campaign dispatches ride twice as fast).
 - **Also new**: *Larger wagons* (trains carry 150%), *Pioneer battalions* (works 20% faster, batteries can be dug) and *Improved powder* (musket range 230 m, a quarter less smoke).
 - **Five doctrine paths**: fire, shock and guns, plus **light** (screens and rifles; it stands and bleeds the enemy) and **horse** (cuirassiers, lancers, horse guns; its cavalry rides boldly). The campaign page offers all five. `rl_cli paths --paths fire,light` runs any subset.
-- **Tests** (`tests/m11_doctrine.rs`, 3 s): one table checks every doctrine's stated number, and each new mechanic has its own test (screen reach, open order, rifle reach, horse-gun pace, charge odds, re-forming, staff time, semaphore, the corps HQ, wagons, smoke). The 500-duel balance run is `#[ignore]`d.
+- **Tests** (`tests/m11_doctrine.rs`, 3 s): one table checks every doctrine's stated number, and each new mechanic has its own test (screen reach, open order, rifle reach, horse-gun pace, charge odds, re-forming, the trot, staff time, semaphore, the corps HQ, wagons, smoke). The 500-duel balance run is `#[ignore]`d.
 
 ## What the terrain overhaul adds
 
@@ -296,7 +296,7 @@ These are left for the milestones that own them.
 - **Trains don't take road space** or file through jams: they follow their corps by road at wagon pace without queuing. Cartridge calibres (mechanic 4) and headquarters on wheels (21) are not in yet.
 - **Campaign UI is the HUD sheets and keys;** the army-builder and a full campaign map screen are M10.
 - **Buildings are cover and sight blockers, not places:** men do not garrison a house or a fort's interior, and a bridge is a road cell, not a narrow defile the sim treats specially.
-- **The horse path does not yet lead on its own measure:** it wins its share of duels, but its cavalry breaks about one enemy battalion a duel, against nearly two for the shock path's.
+- **Path balance is from short runs:** in 8 seeds a pairing, fire won 66% against the field and shock 31%, outside the 40-60% target; the 50-seed run has not been done yet.
 - **Sound is a placeholder:** the M10 clips are synthesised in code and serve until the audio overhaul planned for M17 (recorded or designed musketry, guns, drums, bugles, horses and crowds, mixed by distance, terrain and weather, with music).
 - **Weather is the same everywhere on the island** at a given moment; it does not move in fronts.
 - **Smoke is drawn as faceted cloud banks,** one per dense cell, not a volumetric field; it reads well from 100 m up but looks blobby close in.

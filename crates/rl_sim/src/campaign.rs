@@ -197,7 +197,7 @@ impl Path {
             Path::Shock => &["drill_quickstep", "drill_bayonet", "drill_square", "log_bakeries", "drill_camps", "log_forage", "wpn_better_locks"],
             Path::Guns => &["art_grand_battery", "art_heavy_canister", "art_emplacements", "wpn_better_locks", "eng_sappers", "log_depots", "eng_redoubts"],
             Path::Light => &["light_screen", "light_rifles", "light_open_order", "wpn_powder", "wpn_better_locks", "drill_musketry", "staff_chief", "log_forage"],
-            Path::Horse => &["cav_cuirassiers", "cav_rally", "cav_lancers", "art_horse", "drill_square", "staff_chief", "log_forage"],
+            Path::Horse => &["cav_cuirassiers", "cav_rally", "cav_trot", "drill_square", "cav_lancers", "staff_chief", "art_horse", "log_forage"],
         }
     }
     /// Arms raised, as parts of (infantry, cavalry, artillery).

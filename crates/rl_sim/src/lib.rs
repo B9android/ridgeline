@@ -832,6 +832,7 @@ impl Sim {
         let world = self.world.clone();
         let cond = self.weather.conditions();
         let paces = [&self.armies[0].rules, &self.armies[1].rules].map(|r| (r.pace_line, r.pace_column, r.pace_square));
+        let approach_pct = [self.armies[0].rules.cav_approach_pct, self.armies[1].rules.cav_approach_pct];
         // M11: horse artillery trots with the cavalry.
         let gun_pace = [&self.armies[0].rules, &self.armies[1].rules]
             .map(|r| if r.has(Unlock::HorseArtillery) { fx(rl_rules::HORSE_GUN_PACE_DM, 10) } else { fx(8, 10) });
@@ -871,6 +872,8 @@ impl Sim {
                 _ if b.kind == Arm::Cavalry => match (b.morale, b.charge) {
                     (Morale::Routing, _) => fxi(6),
                     (_, Some(Charge { galloping: true, .. })) => fxi(8),
+                    // M11: trained squadrons trot to the start line.
+                    (_, Some(_)) => fx(35, 10) * fx(approach_pct[b.side.idx()], 100),
                     _ => fx(35, 10),
                 },
                 _ if b.kind == Arm::Artillery => gun_pace[b.side.idx()],

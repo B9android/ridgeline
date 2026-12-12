@@ -158,6 +158,8 @@ pub enum Stat {
     TrainPct,
     /// M11: powder smoke from each musket shot.
     SmokePct,
+    /// M11: pace of squadrons riding to the start line of a charge.
+    CavApproachPct,
 }
 
 /// What a doctrine does. Percent values are integers so data stays exact.
@@ -399,8 +401,8 @@ pub const DOCTRINES: &[Doctrine] = &[
         branch: Branch::Cavalry,
         cost: 2,
         requires: &[],
-        effects: &[Effect::Pct(Stat::CavShockPct, 160)],
-        blurb: "Big men on big horses in breastplates: three-fifths more weight in the charge.",
+        effects: &[Effect::Pct(Stat::CavShockPct, 200)],
+        blurb: "Big men on big horses in breastplates: twice the weight in the charge.",
     },
     Doctrine {
         id: "cav_lancers",
@@ -408,7 +410,7 @@ pub const DOCTRINES: &[Doctrine] = &[
         branch: Branch::Cavalry,
         cost: 2,
         requires: &["cav_rally"],
-        effects: &[Effect::Pct(Stat::CavRefusalPct, 70)],
+        effects: &[Effect::Pct(Stat::CavRefusalPct, 50)],
         blurb: "The lance outreaches the bayonet: a wall of bayonets turns horses away less often.",
     },
     Doctrine {
@@ -464,6 +466,15 @@ pub const DOCTRINES: &[Doctrine] = &[
         requires: &[],
         effects: &[Effect::Pct(Stat::MusketRange, 115), Effect::Pct(Stat::SmokePct, 75)],
         blurb: "Finer, cleaner powder: the ball carries further and each shot makes less smoke.",
+    },
+    Doctrine {
+        id: "cav_trot",
+        name: "Charge at the trot",
+        branch: Branch::Cavalry,
+        cost: 1,
+        requires: &["cav_rally"],
+        effects: &[Effect::Pct(Stat::CavApproachPct, 160)],
+        blurb: "Squadrons ride to the start line of a charge at the trot, 5.6 m/s, not 3.5: less time under fire.",
     },
 ];
 
@@ -534,6 +545,9 @@ pub struct Rules {
     pub screen_pct: i64,
     pub train_pct: i64,
     pub smoke_pct: i64,
+    /// M11: percentage on the 3.5 m/s at which squadrons ride to a charge's
+    /// start line.
+    pub cav_approach_pct: i64,
     pub unlocks: Vec<Unlock>,
 }
 
@@ -574,6 +588,7 @@ impl Rules {
             screen_pct: 100,
             train_pct: 100,
             smoke_pct: 100,
+            cav_approach_pct: 100,
             unlocks: vec![Unlock::Work(WorkKind::Trench), Unlock::Work(WorkKind::Abatis)],
         }
     }
@@ -622,6 +637,7 @@ impl Rules {
             Stat::ScreenPct => ("Skirmishers", format!("{} companies", self.screen_pct as f64 / 100.0)),
             Stat::TrainPct => ("Train load", format!("{}%", self.train_pct)),
             Stat::SmokePct => ("Smoke per shot", format!("{}%", self.smoke_pct)),
+            Stat::CavApproachPct => ("Ride to the charge", format!("{:.1} m/s", 3.5 * self.cav_approach_pct as f64 / 100.0)),
         }
     }
 
@@ -687,6 +703,7 @@ impl Rules {
                 Stat::ScreenPct => self.screen_pct = self.screen_pct * p / 100,
                 Stat::TrainPct => self.train_pct = self.train_pct * p / 100,
                 Stat::SmokePct => self.smoke_pct = self.smoke_pct * p / 100,
+                Stat::CavApproachPct => self.cav_approach_pct = self.cav_approach_pct * p / 100,
             },
         }
     }
