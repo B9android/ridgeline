@@ -242,12 +242,18 @@ fn main() {
         println!("Ridgeline {}", version::version_string());
         return;
     }
+    let launch = Launch::from_args();
+    // ui: the window as the player last set it (screenshots and benches keep
+    // the fixed 1600 x 900 they are compared at).
+    let settings = if launch.screenshot.is_some() || launch.bench_frames > 0 { hud::settings::Settings::default() } else { hud::settings::load() };
+    let (mode, size) = settings.window();
     App::new()
-        .insert_resource(Launch::from_args())
+        .insert_resource(launch)
+        .insert_resource(settings)
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Ridgeline".into(), resolution: (1600u32, 900u32).into(), ..default() }),
+            primary_window: Some(Window { title: "Ridgeline".into(), resolution: size.into(), mode, ..default() }),
             ..default()
         }))
         .add_plugins(RidgelinePlugin)

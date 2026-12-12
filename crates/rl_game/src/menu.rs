@@ -132,6 +132,7 @@ enum Act {
     Page(Page),
     Continue,
     Quit,
+    Settings,
     SeedStep(i64),
     SeedRandom,
     Size(usize),
@@ -368,6 +369,7 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         col.clone(),
         Act::Page(Page::Load),
     );
+    button_with(p, &f.title, "Settings", 24.0, PaperButton::default(), col.clone(), Act::Settings);
     button_with(
         p,
         &f.title,
@@ -704,6 +706,7 @@ fn on_click(
     mut launch: ResMut<Launch>,
     mut next: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
+    mut settings: ResMut<crate::hud::settings::SettingsOpen>,
 ) {
     let Ok((&act, state)) = acts.get(click.entity) else {
         return;
@@ -737,6 +740,7 @@ fn on_click(
             m.scroll = (m.scroll as i64 + d as i64 * LOAD_ROWS as i64)
                 .clamp(0, m.saves.len().saturating_sub(1) as i64) as usize
         }
+        Act::Settings => settings.0 = true,
         Act::Quit => {
             exit.write(AppExit::Success);
         }
