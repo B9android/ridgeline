@@ -285,7 +285,7 @@ mod tests {
         app.world_mut().write_message(Order::BuildAndDig { side: Side::French, kind: WorkKind::Redoubt, pos, facing, bn: 0 });
         app.update();
         let s = app.world().resource::<SimRes>();
-        assert_eq!(s.sim.works.len(), before + 1);
+        assert_eq!(s.sim.works.len(), before + 1, "{:?} at {:?} on {}", s.last_rejection, pos.to_f32(), s.sim.world.ground_at(pos).name());
         assert_eq!(s.sim.bns[0].task, Some(before as u32));
         assert!(s.last_rejection.is_none());
     }

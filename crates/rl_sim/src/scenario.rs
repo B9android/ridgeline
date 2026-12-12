@@ -112,6 +112,7 @@ pub fn open_ground_ranked(world: &World, len: i64) -> Vec<(i64, i64, Fx, V2)> {
     use rl_world::Ground;
     let mut out = Vec::new();
     let (site, dir) = world.battle_site();
+    let right = V2::local_to_world(dir, ONE, ZERO);
     let size = world.size_m();
     for gy in (400..size - 400 - len).step_by(150) {
         for gx in (400..size - 400).step_by(150) {
@@ -119,21 +120,33 @@ pub fn open_ground_ranked(world: &World, len: i64) -> Vec<(i64, i64, Fx, V2)> {
             let b = a + dir.scale(fxi(len));
             let (ha, hb) = (world.height_at(a) + fx(15, 10), world.height_at(b) + fx(15, 10));
             let mut soft = 0;
-            let ok = (0..=len / 25).all(|i| {
-                let t = fx(i * 25, len);
+            // terrain: every 5 m, so a 12 m brook cannot hide between samples;
+            // soft ground still counts once per 25 m.
+            let ok = (0..=len / 5).all(|i| {
+                let t = fx(i * 5, len);
                 let p = a + (b - a).scale(t);
                 let g = world.ground_at(p);
-                soft += matches!(g, Ground::Field | Ground::Beach) as i64;
+                soft += (i % 5 == 0 && matches!(g, Ground::Field | Ground::Beach)) as i64;
                 // terrain: pasture is open grass too; nothing may stand within 40 m.
                 matches!(g, Ground::Grass | Ground::Road | Ground::Field | Ground::Beach | Ground::Pasture)
                     && world.building_near((p.x.to_num::<i64>() * 10, p.y.to_num::<i64>() * 10), 400).is_none()
                     && world.height_at(p) < ha + (hb - ha) * t - fx(3, 10)
             }) && !world.sight_blocked(a, b, fx(15, 10))
+                // history: islands now have bays and inlets; the armies either
+                // side of the stretch must stand on dry land too.
+                && (-1..=(len + 100) / 150).all(|i| {
+                    (-3..=3i64).all(|j| {
+                        let p = a + dir.scale(fxi(i * 150)) + right.scale(fxi(j * 150));
+                        !matches!(world.ground_at(p), Ground::Sea | Ground::Lake | Ground::River | Ground::Marsh | Ground::Swamp)
+                    })
+                })
                 // terrain: every test gap must see over the bare ground as `Sim::line_of_sight` does.
                 && [100i64, 150, 200, 300].iter().all(|&g| bare_sight(world, a, a + dir.scale(fxi(g))));
             // terrain: the island has real hills now; prefer level ground
             // (rise over the first 300 m, in 2 m steps) so neither side fights uphill.
-            let rise: i64 = ((world.height_at(a + dir.scale(fxi(300))) - world.height_at(a)).abs() / fxi(2)).to_num();
+            // history: islands now have long slopes, so measure both halves of the stretch.
+            let mid = world.height_at(a + dir.scale(fxi(300)));
+            let rise: i64 = ((mid - world.height_at(a)).abs().max((world.height_at(b) - mid).abs()) / fxi(2)).to_num();
             if ok {
                 out.push((soft, rise, a.dist(site), a));
             }
@@ -341,11 +354,23 @@ pub fn grand_battle(world: Arc<World>, auto: bool, men: u32) -> Sim {
 
 /// The two settlements joined by the longest road route (lowest indices on ties).
 pub fn longest_road(sim: &Sim) -> Option<(V2, V2, crate::roads::Route)> {
+    longest_road_within(sim, i64::MAX / 4)
+}
+
+/// `longest_road` among routes at most `stretch_pct` per cent as long as the
+/// crow flies. history: the island's roads now wind round bays and hills;
+/// a meeting engagement wants a fairly direct road, not a tour of the coast.
+pub fn longest_direct_road(sim: &Sim) -> Option<(V2, V2, crate::roads::Route)> {
+    longest_road_within(sim, 150)
+}
+
+fn longest_road_within(sim: &Sim, stretch_pct: i64) -> Option<(V2, V2, crate::roads::Route)> {
     let towns = &sim.world.settlements;
     let mut best: Option<(Fx, usize, usize, crate::roads::Route)> = None;
     for i in 0..towns.len() {
         for j in i + 1..towns.len() {
             if let Some(r) = sim.roads.route(towns[i].pos, towns[j].pos)
+                && r.length().to_num::<i64>() * 100 <= towns[i].pos.dist(towns[j].pos).to_num::<i64>().saturating_mul(stretch_pct)
                 && best.as_ref().is_none_or(|b| r.length() > b.0)
             {
                 best = Some((r.length(), i, j, r));
@@ -516,7 +541,7 @@ pub fn run_corps_march(cm: &mut CorpsMarch, max_h: i64) -> (Option<f64>, Option<
 pub fn meeting(world: Arc<World>, divisions: u32) -> Sim {
     let mut sim = Sim::new(world, ClockParams { start_s: 5 * 3600, day_of_year: 169, latitude_e2: 5068 }, march_armies());
     sim.lod = true;
-    let (a, b, route) = longest_road(&sim).expect("a road between two towns");
+    let (a, b, route) = longest_direct_road(&sim).expect("a road between two towns");
     let half = route.length() / fxi(2);
     let (fr_end, fr_dir) = route.at(half - fxi(500));
     let (al_end, al_dir) = route.at(half + fxi(500));
@@ -782,12 +807,15 @@ pub fn campaign_corps(
     sim.lod = true;
     // terrain: weeks of campaigning see rain, fog and mud.
     sim.enable_weather(None);
-    // Home towns: the settlements at either end of the longest road.
+    // Home towns: the settlements at either end of the longest fairly direct
+    // road. history: a winding coast road can join two neighbours by a long
+    // way round; the armies need room between their homes.
     let st = &world.settlements;
     let mut best: Option<(Fx, usize, usize)> = None;
     for i in 0..st.len() {
         for j in i + 1..st.len() {
             if let Some(r) = sim.roads.route(st[i].pos, st[j].pos)
+                && r.length().to_num::<i64>() * 100 <= st[i].pos.dist(st[j].pos).to_num::<i64>() * 150
                 && best.is_none_or(|b| r.length() > b.0)
             {
                 best = Some((r.length(), i, j));
