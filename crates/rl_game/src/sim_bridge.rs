@@ -134,6 +134,8 @@ fn scenario_of(launch: &Launch, oob_arg: Option<&String>) -> (String, Vec<String
             a.push("play".into());
         }
         ("campaign".to_string(), a)
+    } else if launch.scenario == "training" {
+        ("training".to_string(), vec![launch.drill.clone()])
     } else if launch.scenario == "march" {
         // ui: saved under the name `scenario::by_name` loads it by.
         ("meeting".to_string(), vec!["2".into()])
@@ -170,7 +172,14 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
             return sim;
         }
         let world = std::sync::Arc::new(rl_world::World::generate_with(launch.world, launch.settings));
-        let mut sim = if name == "campaign" || name == "oob" {
+        let mut sim = if name == "training" {
+            let drill = rl_sim::training::Drill::parse(&launch.drill)
+                .expect("--drill: parade, formations, range, pond, river, passing or volley");
+            rl_sim::training::drill(world.clone(), drill).unwrap_or_else(|| {
+                warn!("this island has no ground for the {} drill; the firing range instead", drill.name());
+                rl_sim::training::drill(world, rl_sim::training::Drill::Range).expect("open ground")
+            })
+        } else if name == "campaign" || name == "oob" {
             scenario::by_name(world, name, args).expect("campaign paths: fire, shock or guns; or a valid order of battle")
         } else if launch.scenario == "march" {
             scenario::meeting(world, 2)

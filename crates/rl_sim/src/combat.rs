@@ -385,6 +385,14 @@ impl Sim {
         for d in downed {
             let j = (d & MAN_MASK) as usize;
             let arm = (d >> ARM_SHIFT) as usize;
+            // The training ground: a straw man is struck, and stays up.
+            if let Some(t) = self.training.as_mut()
+                && t.dummies.contains(&self.soldiers.bn[j])
+            {
+                t.dummy_hits += 1;
+                self.hits[self.bns[self.soldiers.bn[j] as usize].side.foe().idx()] += 1;
+                continue;
+            }
             self.soldiers.state[j] = SoldierState::Down;
             let b = &mut self.bns[self.soldiers.bn[j] as usize];
             b.alive -= 1;
@@ -415,6 +423,12 @@ impl Sim {
         let routing: Vec<(Side, V2)> =
             self.bns.iter().filter(|b| b.morale == Morale::Routing && b.alive > 0).map(|b| (b.side, b.pos)).collect();
         for i in 0..n {
+            // Training dummies feel nothing.
+            if self.is_dummy(i) {
+                let b = &mut self.bns[i];
+                (b.shots_in, b.hits_in) = (0, 0);
+                continue;
+            }
             let enemy_near = self.enemy_within(&self.bns[i], fxi(250));
             let nearest_enemy = self
                 .bns

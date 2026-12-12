@@ -31,6 +31,7 @@ pub mod save;
 pub mod scenario;
 pub mod smoke;
 pub mod trial;
+pub mod training;
 pub mod weather;
 pub mod will;
 pub mod operational;
@@ -409,6 +410,8 @@ pub struct Sim {
     pub custom: custom::Custom,
     /// M8: a marshal's orders riding to his units.
     pub dispatch: dispatch::Dispatches,
+    /// The training ground's dummies and drill, when this sim is a drill.
+    pub training: Option<training::Training>,
     /// Where shot struck in the last few seconds: for the renderer and the
     /// sound only (not hashed, not saved; nothing in the sim reads it).
     pub impacts: Vec<Impact>,
@@ -448,6 +451,7 @@ impl Sim {
             will: will::ArmyWill::default(),
             custom: custom::Custom::default(),
             dispatch: dispatch::Dispatches::default(),
+            training: None,
             impacts: Vec::new(),
             world,
             tick: 0,
@@ -1098,6 +1102,9 @@ impl Sim {
         self.custom.hash_into(&mut h);
         self.dispatch.hash_into(&mut h);
         self.logistics.hash_into(&mut h);
+        if let Some(t) = &self.training {
+            t.hash_into(&mut h);
+        }
         for a in &self.armies {
             for id in &a.loadout.picked {
                 h.bytes(id.as_bytes());

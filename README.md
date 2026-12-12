@@ -26,6 +26,7 @@ cargo run --release -p rl_cli -- replay b.save    # M7: play a save back with ke
 cargo run --release -p rl_cli -- campaign --french shock --allied guns --days 7 --save c.save
 cargo run --release -p rl_cli -- campaign --load c.save --days 3   # resume a save
 cargo run --release -p rl_cli -- campaign --size 61440 --corps 3 --days 30   # M9: the 60 km island, three corps a side
+cargo test --release -p rl_sim --test training -- --include-ignored   # the training ground's drills, the known-broken ones too
 cargo test-fast       # the default tier: every test that finishes in seconds (under a minute once built)
 cargo test-slow       # adds the slow tier: a few campaign and duel tests of about a minute each
 cargo test-long       # only the long sim runs: M3 brigade, M5 meeting, S2 150-duel, M7 10-day campaign, M8 island series, M9 60 km month, M11 five-path balance (hours)
@@ -44,6 +45,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--cam-dist M` / `--cam-pitch R` / `--cam-yaw R` | Starting camera |
 | `--focus N` | Unit the camera starts on (0-3 Allied, 4-9 French; default 5) |
 | `--auto` | The French general attacks at once instead of waiting for your orders |
+| `--scenario training --drill D` | The training ground (`docs/TRAINING.md`): one drill on its own, to test one mechanic. `D` is `parade`, `formations`, `range` (a battalion against unkillable training dummies), `pond`, `river`, `passing` or `volley`. Also in the menu under A Single Battle |
 | `--scenario march` | Two corps leave towns at either end of the longest road and meet (try `--advance 7200` and x512 speed) |
 | `--scenario campaign` | A campaign on the whole island: each side a corps, a home town and a marshal. `--french P --allied P` pick the doctrine paths (`fire`, `shock`, `guns`; default shock against guns); `--play` gives you the French instead of their marshal. Try x2048 speed and the map zoom |
 | `--load file` | Resume a saved game (F5 writes `ridgeline.save`) |

@@ -61,7 +61,7 @@ const SKIES: [(&str, Option<&str>); 6] = [
     ("Snow", Some("snow")),
     ("Fog", Some("fog")),
 ];
-const BATTLES: [(&str, &str); 2] = [
+const BATTLES: [(&str, &str); 3] = [
     (
         "Battle on the ridge",
         "Two small armies face each other across the island's battle site. Yours is the French: four battalions, a regiment of horse and a battery.",
@@ -69,6 +69,10 @@ const BATTLES: [(&str, &str); 2] = [
     (
         "Meeting on the road",
         "Two corps leave towns at either end of the longest road and meet somewhere between. Hours of marching first: try x512 time.",
+    ),
+    (
+        "The training ground",
+        "One drill at a time: a single battalion on the parade ground, at the firing range, round a pond, over a bridge. Each tests one part of the game on its own.",
     ),
 ];
 
@@ -96,6 +100,8 @@ struct Model {
     corps: u32,
     sky: usize,
     battle: usize,
+    /// The drill picked on the training ground (`training::Drill::ALL`).
+    drill: usize,
     auto: bool,
     /// history: how the island is generated.
     settings: GenSettings,
@@ -116,6 +122,7 @@ impl Default for Model {
             corps: 1,
             sky: 0,
             battle: 0,
+            drill: 2,
             auto: false,
             settings: GenSettings::default(),
             saves: vec![],
@@ -147,6 +154,7 @@ enum Act {
     Corps(u32),
     Sky(usize),
     Battle(usize),
+    Drill(usize),
     Auto(bool),
     Begin,
     Load(usize),
@@ -603,7 +611,13 @@ fn battle(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         button(r, &f.body, "›", 16.0, Act::SeedStep(1));
         button(r, &f.body, "Another island", 15.0, Act::SeedRandom);
     });
-    if m.battle != 1 {
+    if m.battle == 2 {
+        let drills = rl_sim::training::Drill::ALL;
+        heading(p, &f.title, "The drill", 17.0);
+        choices(p, &f.body, &drills.map(|d| d.title()), m.drill, 15.0, Act::Drill);
+        p.spawn((label(&f.body, drills[m.drill].brief(), 14.0, INK_SOFT), Node { margin: UiRect::top(px(4)), ..default() }));
+    }
+    if m.battle == 0 {
         heading(p, &f.title, "Your general", 17.0);
         choices(
             p,
@@ -800,6 +814,7 @@ fn on_click(
         Act::Corps(c) => m.corps = c,
         Act::Sky(i) => m.sky = i,
         Act::Battle(i) => m.battle = i,
+        Act::Drill(i) => m.drill = i,
         Act::Auto(a) => m.auto = a,
         Act::Preset(i) => m.settings = GenSettings::preset_or_parse(PRESETS[i].0).unwrap_or_default(),
         Act::Slide(i, d) => {
@@ -856,6 +871,11 @@ fn configure(m: &Model, launch: &mut Launch) {
         _ => {
             launch.scenario = if m.battle == 1 {
                 "march".into()
+            } else if m.battle == 2 {
+                launch.drill = rl_sim::training::Drill::ALL[m.drill].name().into();
+                launch.focus_bn = 0;
+                (launch.cam_dist, launch.cam_pitch, launch.cam_yaw) = (420.0, 0.6, -0.35);
+                "training".into()
             } else {
                 "battle".into()
             };
