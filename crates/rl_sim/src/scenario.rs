@@ -937,6 +937,21 @@ pub fn campaign_corps(
     // M9: each corps has its baggage train, and the men their bread and shoes.
     let officers: Vec<u32> = sim.campaign.as_ref().map(|c| c.marshals.iter().map(|m| m.officer).collect()).unwrap_or_default();
     sim.enable_logistics(&officers);
+    // history: the trains start loading at the home depot, on the corps'
+    // side of it (corps stand 2.5 km apart, so the outer ones are well off it).
+    let starts: Vec<V2> = sim
+        .logistics
+        .trains
+        .iter()
+        .map(|t| {
+            let home = st[if t.side == Side::French { hf } else { ha }].pos;
+            let off = t.pos - home;
+            if off.len() > fxi(800) { on_land(&sim, home + off.norm().scale(fxi(800)), home) } else { t.pos }
+        })
+        .collect();
+    for (t, p) in sim.logistics.trains.iter_mut().zip(starts) {
+        t.pos = p;
+    }
     // M7: each side a nation of this world, dressed and officered by it.
     sim.dress(None);
     sim
