@@ -1,4 +1,4 @@
-//! graphics: the night. Stars come out and the moon rises; every battalion
+//! graphics: the night (and the camp by day). Stars come out and the moon rises; every battalion
 //! at rest makes its bivouac behind its line, with fires burning, smoke
 //! going up, muskets piled and men sitting round the fires, some cooking,
 //! some up and dancing; the fires light the ground around them and sparkle
@@ -7,7 +7,9 @@
 //! `landmarks.rs`.)
 //!
 //! Nothing here is in the sim: the camp is drawn from where the battalions
-//! stand and whether they are at ease. Render only.
+//! stand and whether they are at ease. By day, battalions at ease well back
+//! from the enemy keep smaller cooking fires, with two men talking instead
+//! of dancing. Render only.
 
 use crate::{
     AppState, GameSet, Origin,
@@ -313,25 +315,34 @@ fn plan_camp(s: Res<SimRes>, day: Res<Daylight>, time: Res<Time>, mut camp: ResM
     camp.fires.clear();
     let sim = &s.sim;
     let wet = matches!(sim.weather.sky, Sky::Rain | Sky::Storm);
-    if day.dusk < FIRE_DUSK || wet {
+    if wet {
         return;
     }
+    // By day only a battalion well back from the enemy cooks and rests; at
+    // night every quiet battalion makes its bivouac.
+    let night = day.dusk >= FIRE_DUSK;
     for b in &sim.bns {
         if b.alive < 40 || b.kind == Arm::Artillery || b.dest.is_some() || b.changing.is_some() || !at_ease(sim, b) {
             continue;
+        }
+        if !night {
+            let far = sim.bns.iter().filter(|e| e.side != b.side && e.alive > 0).all(|e| (e.pos - b.pos).len() > rl_core::fxi(1_500));
+            if !far || b.id % 2 == 1 {
+                continue;
+            }
         }
         let (fx, fy) = b.facing.to_f32();
         let facing = Vec2::new(fx, fy).normalize_or(Vec2::Y);
         let right = Vec2::new(facing.y, -facing.x);
         let (bx, by) = b.pos.to_f32();
         let front: f32 = b.slots.line_frontage().to_num();
-        let n = (b.alive as f32 / 110.0).round().clamp(1.0, 6.0) as usize;
+        let n = (b.alive as f32 / if night { 110.0 } else { 240.0 }).round().clamp(1.0, 6.0) as usize;
         let back = if b.kind == Arm::Cavalry { 16.0 } else { 22.0 };
         for k in 0..n {
             let along = (k as f32 + 0.5) / n as f32 - 0.5;
             let jitter = Vec2::new(hash(b.id, k as u32) - 0.5, hash(b.id, k as u32 + 50) - 0.5) * 3.0;
             let p = Vec2::new(bx, by) + right * along * front.min(120.0) * 0.85 - facing * back + jitter;
-            let size = 0.8 + 0.5 * hash(b.id, k as u32 + 100);
+            let size = (0.8 + 0.5 * hash(b.id, k as u32 + 100)) * if night { 1.0 } else { 0.6 };
             camp.fires.push((p, b.side, b.id, size));
             if camp.fires.len() >= FIRES {
                 return;
@@ -418,14 +429,16 @@ fn draw_camp(
         };
         let side = info.1.idx();
         let seed = hash(info.2, (c.fire * 16 + c.seat) as u32);
-        // Round the fire, facing in; at every third fire two are up dancing
-        // while the rest clap along, and one stands at the pot.
+        // Round the fire, facing in, one standing at the pot. At night, at
+        // every third fire two are up dancing while the rest clap along; by
+        // day two stand talking a little way off.
         let a = (c.seat as f32 + seed * 0.4) / PER_FIRE as f32 * std::f32::consts::TAU;
-        let dancing = c.fire % 3 == 0 && c.seat >= PER_FIRE - 2;
+        let up = c.fire % 3 == 0 && c.seat >= PER_FIRE - 2;
+        let dancing = up && day.dusk >= FIRE_DUSK;
         let cook = c.seat == 0;
-        let r = if dancing { 2.9 } else if cook { 0.95 } else { 1.7 + 0.3 * seed };
+        let r = if up { 2.9 } else if cook { 0.95 } else { 1.7 + 0.3 * seed };
         let off = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
-        let want = if dancing || cook { &kit.standing[side] } else { &kit.seated[side] };
+        let want = if up || cook { &kit.standing[side] } else { &kit.seated[side] };
         if mesh.0 != *want {
             mesh.0 = want.clone();
         }
@@ -434,7 +447,11 @@ fn draw_camp(
         let q = p + off;
         let (wx, wy) = crate::from3(&origin, q);
         let h = w.height_f32(wx, wy);
-        let face = Transform::from_translation(Vec3::new(q.x, h, q.z)).looking_at(Vec3::new(p.x, h, p.z), Vec3::Y);
+        // The talkers by day face each other, not the fire.
+        let other = if c.seat == PER_FIRE - 1 { PER_FIRE - 2 } else { PER_FIRE - 1 };
+        let ao = other as f32 / PER_FIRE as f32 * std::f32::consts::TAU;
+        let look = if up && !dancing { p + Vec3::new(ao.cos() * 2.9, 0.0, ao.sin() * 2.9) } else { p };
+        let face = Transform::from_translation(Vec3::new(q.x, h, q.z)).looking_at(Vec3::new(look.x, h, look.z), Vec3::Y);
         *tr = face;
     }
 }

@@ -34,6 +34,7 @@ mod effects;
 mod hud;
 mod input;
 mod landmarks;
+mod life;
 mod menu;
 mod meshes;
 mod night;
@@ -212,7 +213,7 @@ impl Plugin for RidgelinePlugin {
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
             ))
-            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, weather_fx::WeatherFxPlugin, night::NightPlugin))
+            .add_plugins((weather::WeatherPlugin, water::WaterPlugin, command::CommandPlugin, clouds::CloudsPlugin, weather_fx::WeatherFxPlugin, night::NightPlugin, life::LifePlugin))
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)

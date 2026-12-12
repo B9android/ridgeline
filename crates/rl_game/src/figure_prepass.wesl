@@ -29,6 +29,7 @@ struct FigureParams {
 //   bit 20 flag: the colour's cloth ripples
 //   bit 21 still: the fallen, and anything else that must not stir
 //   bit 22 dancing: a man at the bivouac hops and turns to the singing
+//   bit 23 skirt: walks without swinging legs (the skirt hides them)
 fn fidget(t: f32, seed: f32, rate: f32) -> f32 {
     // Mostly still, now and then a slow movement and back.
     let w = sin(t * rate + seed * 2.7) * 0.5 + 0.5;
@@ -73,7 +74,7 @@ fn pose(p_in: vec3<f32>, tag: u32, t: f32) -> vec3<f32> {
         let rate = select(7.0, 11.0, quad);
         let ph = t * rate + seed * 0.37;
         let hip = select(0.77, 0.84, quad);
-        if p.y < hip {
+        if p.y < hip && (tag & 0x800000u) == 0u {
             var side = select(-1.0, 1.0, p.x > 0.0);
             var pivot_z = 0.0;
             if quad {

@@ -504,3 +504,41 @@ pub fn camp_man(u: &Uniform, seated: bool) -> Mesh {
     headgear(&mut m, Vec3::new(0.0, 0.92, 0.0), u, rgb(240, 238, 228));
     m.build()
 }
+
+/// graphics: a countryman or townsman in a plain coat and round hat.
+pub fn villager(coat: [f32; 4], breeches: [f32; 4], hat: [f32; 4]) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let u = Uniform { coat, facings: coat, trousers: breeches, hat, headgear: Headgear::Cap };
+    body(&mut m, &u, coat, false);
+    m.cuboid(&t, Vec3::new(0.0, 0.86, 0.06), Vec3::new(0.205, 0.12, 0.1), coat);
+    m.cuboid(&t, Vec3::new(-0.24, 1.05, 0.0), Vec3::new(0.055, 0.25, 0.06), coat);
+    m.cuboid(&t, Vec3::new(0.24, 1.05, 0.0), Vec3::new(0.055, 0.25, 0.06), coat);
+    // Round hat: brim and crown.
+    m.cuboid(&t, Vec3::new(0.0, 1.6, 0.0), Vec3::new(0.17, 0.015, 0.17), hat);
+    m.cuboid(&t, Vec3::new(0.0, 1.67, 0.0), Vec3::new(0.1, 0.07, 0.1), hat);
+    m.build()
+}
+
+/// graphics: a countrywoman: long skirt, apron, shawl and white cap.
+pub fn countrywoman(dress: [f32; 4], shawl: [f32; 4]) -> Mesh {
+    let mut m = MeshBuilder::default();
+    let t = Transform::IDENTITY;
+    let skin = rgb(222, 178, 150);
+    let white = rgb(236, 232, 220);
+    // The skirt as a faceted cone frustum to the ground, with an apron.
+    let n = 8;
+    for k in 0..n {
+        let a0 = k as f32 / n as f32 * std::f32::consts::TAU;
+        let a1 = (k + 1) as f32 / n as f32 * std::f32::consts::TAU;
+        let p = |a: f32, r: f32, y: f32| Vec3::new(a.cos() * r, y, a.sin() * r);
+        m.quad(p(a0, 0.3, 0.02), p(a0, 0.17, 0.9), p(a1, 0.17, 0.9), p(a1, 0.3, 0.02), dress);
+    }
+    m.cuboid(&t, Vec3::new(0.0, 0.55, -0.24), Vec3::new(0.14, 0.33, 0.01), white);
+    m.cuboid(&t, Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.17, 0.22, 0.11), shawl);
+    m.cuboid(&t, Vec3::new(-0.2, 1.02, 0.0), Vec3::new(0.05, 0.22, 0.055), shawl);
+    m.cuboid(&t, Vec3::new(0.2, 1.02, 0.0), Vec3::new(0.05, 0.22, 0.055), shawl);
+    m.cuboid(&t, Vec3::new(0.0, 1.43, 0.0), Vec3::new(0.095, 0.105, 0.095), skin);
+    m.cuboid(&t, Vec3::new(0.0, 1.52, 0.02), Vec3::new(0.11, 0.06, 0.11), white);
+    m.build()
+}
