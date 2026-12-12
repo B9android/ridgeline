@@ -44,7 +44,7 @@ struct Slip(usize);
 struct Slips(VecDeque<(String, Color, f32)>);
 
 #[derive(Resource, Default)]
-struct Pings(Vec<(Vec2, f32, Color)>);
+struct Pings(Vec<(Vec2, f32, Color, f32)>);
 
 fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
     let f = &*fonts;
@@ -213,6 +213,8 @@ fn read_orders(
     mut slips: ResMut<Slips>,
     mut pings: ResMut<Pings>,
     mut last_refusal: Local<Option<String>>,
+    mut notice: ResMut<super::Notice>,
+    rig: Res<crate::camera::CamRig>,
 ) {
     let sim = &s.sim;
     let now = time.elapsed_secs();
@@ -227,9 +229,11 @@ fn read_orders(
     };
     let mut ping = |p: Option<Vec2>, c: Color| {
         if let Some(p) = p
-            && !pings.0.iter().any(|(q, t, _)| q.distance(p) < 5.0 && now - t < 0.2)
+            && !pings.0.iter().any(|(q, t, ..)| q.distance(p) < 5.0 && now - t < 0.2)
         {
-            pings.0.push((p, now, c));
+            // polish: sized to the view, so a ping reads the same at 50 m
+            // or 5 km up.
+            pings.0.push((p, now, c, (rig.dist / 300.0).clamp(0.25, 40.0)));
         }
     };
     for order in orders.read() {
@@ -301,11 +305,14 @@ fn read_orders(
         }
         last_refusal.clone_from(&s.last_rejection);
     }
+    if let Some(r) = notice.0.take() {
+        slips.0.push_back((format!("Refused: {r}"), BAD, now));
+    }
     while slips.0.len() > SLIP_ROWS {
         slips.0.pop_front();
     }
     slips.0.retain(|(_, _, t)| now - t < SLIP_LIFE);
-    pings.0.retain(|(_, t, _)| now - t < PING_LIFE);
+    pings.0.retain(|(_, t, ..)| now - t < PING_LIFE);
 }
 
 fn cap_first(s: &str) -> String {
@@ -355,10 +362,13 @@ fn show_slips(
 fn draw_pings(pings: Res<Pings>, s: Res<SimRes>, origin: Res<Origin>, time: Res<Time>, mut gizmos: Gizmos) {
     let now = time.elapsed_secs();
     let flat = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    for &(p, born, c) in &pings.0 {
+    for &(p, born, c, scale) in &pings.0 {
         let k = ((now - born) / PING_LIFE).clamp(0.0, 1.0);
-        let at = to3(&origin, p.x, p.y, s.sim.world.height_f32(p.x, p.y).max(0.0) + 2.0);
-        gizmos.circle(Isometry3d::new(at, flat), 8.0 + 60.0 * k, c.with_alpha(1.0 - k));
-        gizmos.circle(Isometry3d::new(at, flat), 4.0, c.with_alpha(1.0 - k));
+        // Eased out: quick to spread, slow to fade.
+        let e = 1.0 - (1.0 - k).powi(3);
+        let at = to3(&origin, p.x, p.y, s.sim.world.height_f32(p.x, p.y).max(0.0) + 2.0 * scale);
+        gizmos.circle(Isometry3d::new(at, flat), (8.0 + 60.0 * e) * scale, c.with_alpha(1.0 - k));
+        gizmos.circle(Isometry3d::new(at, flat), (8.0 + 36.0 * e) * scale, c.with_alpha(0.6 * (1.0 - k)));
+        gizmos.circle(Isometry3d::new(at, flat), 4.0 * scale, c.with_alpha(1.0 - k));
     }
 }

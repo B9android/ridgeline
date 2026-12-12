@@ -12,9 +12,15 @@
 //!    downstream and are carved into the ground; soil wetness.
 //! 3. `land`: land cover from height, slope and wetness: beach, grass,
 //!    heath, forest, swamp, marsh, rock, alpine.
-//! 4. `settle`: a city, towns, villages and hamlets by suitability; their
-//!    built-up cores; fields, pastures and orchards around them.
-//! 5. `roads`: highways and roads by A*, with bridges where they cross water.
+//! 4. `geology` and `climate`: rock provinces, ores and stone; a prevailing
+//!    wind whose rain falls on the windward hills (and feeds the rivers),
+//!    temperature by height, and the biomes they make.
+//! 5. `history`: peoples land, found settlements, trade, lay roads, fight,
+//!    raise castles and abbeys and open mines over centuries; what survives
+//!    is the island's towns (`settle` lays out their cores and farmland),
+//!    its road network (`roads`: highways and roads by A*, with bridges),
+//!    and its ruins, all recorded in a chronicle (`World::history`).
+//! 5b. `harbours`: quays for the ports and sea lanes between them.
 //! 6. `forts`: the city's citadel and wall, redoubts covering river bridges.
 //! 7. `buildings`: houses along streets and roads, churches, town halls,
 //!    mills, inns, farmsteads with their tracks and fords, barracks; a 64 m
@@ -30,17 +36,33 @@
 use rl_core::V2;
 
 mod buildings;
+mod climate;
 mod fauna;
 mod forts;
+mod settings;
+mod geology;
+mod harbours;
+mod heritage;
+pub mod history;
 mod hydro;
 mod land;
+mod names;
 mod noise;
+pub mod regions;
 mod query;
 mod roads;
 mod settle;
 mod shape;
+pub mod ways;
 
+pub use climate::{Biome, Climate};
+pub use settings::{GenSettings, PRESETS, SLIDERS, Slider};
+pub use geology::{Deposit, Mineral, Rock};
+pub use harbours::{Harbour, HarbourKind};
+pub use history::History;
 pub use query::Conditions;
+pub use regions::{Feature, FeatureKind, Region, RegionKind};
+pub use ways::{Surface, Way, WayKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -157,6 +179,18 @@ pub struct Settlement {
     pub fortified: bool,
     /// Radius of the built-up core in metres.
     pub core_m: i64,
+    /// Its record in `World::history.sites`.
+    pub site: u32,
+    /// Year of its founding.
+    pub founded: i32,
+    /// The people who hold it (index into `history.peoples`).
+    pub people: u8,
+    /// Inhabitants at the present.
+    pub pop: u32,
+    /// Walled in its history (the capital's bastions come from `forts`).
+    pub walled: bool,
+    /// The deposit it still works (index into `World::deposits`).
+    pub mine: Option<u16>,
 }
 
 /// One point of a river's centre line.
@@ -227,6 +261,17 @@ pub enum BuildingKind {
     Barracks,
     Magazine,
     Warehouse,
+    // Added by the history overhaul (appended so existing values keep their numbers).
+    /// Roofless walls of a house, church or hall left from the past.
+    Ruin,
+    /// A castle's keep: standing, or ruined (`Ruin` walls round it).
+    Keep,
+    /// An abbey's cloister range.
+    Cloister,
+    /// A pit head or quarry shed with its spoil heap.
+    MineHead,
+    /// A lighthouse on the point by a port.
+    Lighthouse,
 }
 
 /// A building's footprint: an oriented rectangle. Positions in decimetres so
@@ -334,6 +379,39 @@ pub struct World {
     pub buildings: Vec<Building>,
     pub farms: Vec<Farm>,
     pub herds: Vec<Herd>,
+    /// The settings the island was generated with.
+    pub settings: GenSettings,
+    /// Bedrock at each sample (`Rock as u8`).
+    pub rock: Vec<u8>,
+    /// Mean annual temperature at each sample, tenths of a degree C.
+    pub temp_c10: Vec<i16>,
+    /// Mean annual rain at each sample, mm.
+    pub rain_mm: Vec<u16>,
+    /// Biome at each sample (`Biome as u8`).
+    pub biome: Vec<u8>,
+    pub climate: Climate,
+    /// Ores, coal, salt and stone.
+    pub deposits: Vec<Deposit>,
+    /// The island's past: peoples, sites (living and ruined), events, roads.
+    pub history: History,
+    /// Quays and coves where boats tie up.
+    pub harbours: Vec<Harbour>,
+    /// Sea lanes between harbours (and out to the open sea), metres.
+    pub sea_lanes: Vec<Vec<V2>>,
+    /// Political, physical and climate regions (see `regions`).
+    pub regions: Vec<Region>,
+    /// Named features and landmarks: peaks, rivers, bays, stones, battlefields.
+    pub features: Vec<Feature>,
+    /// Region ids on the `regions::REGION_CELL_M` grid (0 = none).
+    pub(crate) province_id: Vec<u8>,
+    pub(crate) landform_id: Vec<u16>,
+    pub(crate) climate_id: Vec<u16>,
+    /// The road hierarchy: every road, track, street, path and trail.
+    pub ways: Vec<Way>,
+    /// Settlements at either end of each of `roads`.
+    pub(crate) road_ends: Vec<(u16, u16)>,
+    /// `tracks[..old_way_count]` are paths to castles, abbeys and ruins.
+    pub(crate) old_way_count: usize,
     /// Building index: `bgrid_start[c]..bgrid_start[c + 1]` into `bgrid_ids`
     /// for 64 m cell `c`.
     pub(crate) bgrid_n: usize,
@@ -345,7 +423,15 @@ pub struct World {
 pub(crate) const BCELL_M: i64 = 64;
 
 impl World {
+    /// The island for these parameters with the default settings.
     pub fn generate(params: WorldParams) -> World {
+        World::generate_with(params, GenSettings::default())
+    }
+
+    /// The island for these parameters, shaped by the player's settings.
+    pub fn generate_with(params: WorldParams, settings: GenSettings) -> World {
+        let mut settings = settings;
+        settings.clamp();
         let n = (params.size_m / params.spacing_m) as usize + 1;
         let mut w = World {
             params,
@@ -370,21 +456,48 @@ impl World {
             buildings: Vec::new(),
             farms: Vec::new(),
             herds: Vec::new(),
+            settings,
+            rock: Vec::new(),
+            temp_c10: Vec::new(),
+            rain_mm: Vec::new(),
+            biome: Vec::new(),
+            climate: Climate::default(),
+            deposits: Vec::new(),
+            history: History::default(),
+            harbours: Vec::new(),
+            sea_lanes: Vec::new(),
+            regions: Vec::new(),
+            features: Vec::new(),
+            province_id: Vec::new(),
+            landform_id: Vec::new(),
+            climate_id: Vec::new(),
+            ways: Vec::new(),
+            road_ends: Vec::new(),
+            old_way_count: 0,
             bgrid_n: 0,
             bgrid_start: Vec::new(),
             bgrid_ids: Vec::new(),
         };
         w.shape();
+        w.geology();
+        w.climate();
         w.hydrology();
+        w.alluvium();
+        w.biomes();
         w.classify();
-        w.place_settlements();
+        w.find_deposits();
+        w.simulate_history();
         w.build_roads();
         w.natural_fords();
         w.land_use();
         w.place_forts();
+        w.find_harbours();
         w.place_buildings();
         w.place_fauna();
         w.index_buildings();
+        w.sea_lanes();
+        w.regions();
+        w.classify_ways();
         w
     }
 
@@ -465,16 +578,6 @@ pub(crate) fn seg_dist2(p: (i64, i64), a: (i64, i64), b: (i64, i64)) -> (i64, i6
 pub(crate) fn unit1024(dx: i64, dy: i64) -> (i64, i64) {
     let l = isqrt(dx * dx + dy * dy);
     if l == 0 { (1024, 0) } else { (dx * 1024 / l, dy * 1024 / l) }
-}
-
-pub(crate) fn place_name(rng: &mut rl_core::Rng) -> String {
-    const A: [&str; 24] = [
-        "Vell", "Aster", "Mor", "Grau", "Lind", "Ober", "Saint-", "Rhe", "Kalt", "Brann", "Hoch", "Wald", "Eich", "Roth", "Fels",
-        "Aue", "Sonn", "Tann", "Mühl", "Weiß", "Lauen", "Hirsch", "Neu", "Alt",
-    ];
-    const B: [&str; 16] =
-        ["mar", "dorf", "heim", "bach", "ville", "au", "stein", "feld", "burg", "ingen", "haus", "brück", "hofen", "berg", "furt", "wald"];
-    format!("{}{}", A[rng.below(A.len() as u64) as usize], B[rng.below(B.len() as u64) as usize])
 }
 
 #[cfg(test)]

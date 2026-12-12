@@ -41,6 +41,7 @@ mod life;
 mod menu;
 mod meshes;
 mod night;
+mod playtest;
 mod replay;
 mod sound;
 mod saves;
@@ -85,6 +86,8 @@ pub enum GameSet {
 #[derive(Resource, Clone, Debug)]
 pub struct Launch {
     pub world: WorldParams,
+    /// history: `--world <preset or key=value,...>`: how the island is generated.
+    pub settings: rl_world::GenSettings,
     pub start_hour: Option<f32>,
     pub advance_s: u64,
     pub cam_dist: f32,
@@ -128,6 +131,8 @@ pub struct Launch {
     pub oob: Option<String>,
     /// M7: watch this save as a replay (`--replay file`).
     pub replay: Option<String>,
+    /// polish: play the game from a script of inputs (`--script file`).
+    pub script: Option<String>,
     /// art: `--style <polished|diorama|watercolour|engraving|pixel|ligne>`.
     pub style: Option<String>,
     /// art: `--no-hud` hides the panels (style comparisons).
@@ -145,9 +150,13 @@ impl Launch {
                 size_m: get("--size").and_then(|s| s.parse().ok()).unwrap_or(12_288),
                 spacing_m: 16,
             },
+            settings: get("--world")
+                .map(|w| rl_world::GenSettings::preset_or_parse(&w).expect("--world: a preset (Temperate, Highlands, Fenland, ...) or key=value pairs"))
+                .unwrap_or_default(),
             start_hour: get("--time").and_then(|s| s.parse().ok()),
             advance_s: get("--advance").and_then(|s| s.parse().ok()).unwrap_or(0),
-            cam_dist: num("--cam-dist", 140.0),
+            // polish: a campaign opens over the army, not beside one gun.
+            cam_dist: num("--cam-dist", if get("--scenario").as_deref() == Some("campaign") { 1800.0 } else { 140.0 }),
             cam_pitch: num("--cam-pitch", 0.36),
             cam_yaw: num("--cam-yaw", -0.9),
             focus_bn: get("--focus").and_then(|s| s.parse().ok()).unwrap_or(5),
@@ -173,6 +182,7 @@ impl Launch {
             letter_patron: args.iter().any(|a| a == "--letter-patron"),
             oob: get("--oob"),
             replay: get("--replay"),
+            script: get("--script"),
             style: get("--style"),
             no_hud: args.iter().any(|a| a == "--no-hud"),
         }
@@ -231,6 +241,7 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(menu::MenuPlugin)
             .add_plugins(replay::ReplayPlugin)
             .add_plugins(sound::SoundPlugin)
+            .add_plugins(playtest::PlaytestPlugin)
             .add_plugins(art_style::ArtStylePlugin)
             .add_plugins(version::VersionPlugin);
     }
@@ -241,12 +252,18 @@ fn main() {
         println!("Ridgeline {}", version::version_string());
         return;
     }
+    let launch = Launch::from_args();
+    // ui: the window as the player last set it (screenshots and benches keep
+    // the fixed 1600 x 900 they are compared at).
+    let settings = if launch.screenshot.is_some() || launch.bench_frames > 0 { hud::settings::Settings::default() } else { hud::settings::load() };
+    let (mode, size) = settings.window();
     App::new()
-        .insert_resource(Launch::from_args())
+        .insert_resource(launch)
+        .insert_resource(settings)
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Ridgeline".into(), resolution: (1600u32, 900u32).into(), ..default() }),
+            primary_window: Some(Window { title: "Ridgeline".into(), resolution: size.into(), mode, ..default() }),
             ..default()
         }))
         .add_plugins(RidgelinePlugin)

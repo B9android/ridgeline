@@ -495,6 +495,9 @@ impl Sim {
     /// still summer day.
     pub fn enable_weather(&mut self, sky: Option<weather::Sky>) {
         let h: i64 = self.world.height_at(self.world.battle_site().0).to_num();
+        // history: a warmer or colder island (the player's climate slider)
+        // reads as the battle standing that much lower or higher.
+        let h = h - self.world.climate.temp_offset_c10 as i64 * 1_000 / 65;
         let hour = self.clock.start_s / 3600 % 24;
         let (day, lat) = (self.clock.day_of_year, self.clock.latitude_e2);
         self.weather = match sky {

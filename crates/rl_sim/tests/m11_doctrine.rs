@@ -382,3 +382,4 @@ fn five_doctrine_paths_balance_and_each_leads_its_measure() {
     lead(Path::Light, &|s| s.screen_share());
     lead(Path::Horse, &|s| s.horse_per_game());
 }
+

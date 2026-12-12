@@ -109,8 +109,7 @@ fn start_loading(mut commands: Commands, launch: Res<Launch>) {
     let task = AsyncComputeTaskPool::get().spawn(async move {
         if let Some(path) = &launch.replay {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
-            let params = rl_world::WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 };
-            let world = std::sync::Arc::new(rl_world::World::generate(params));
+            let world = std::sync::Arc::new(save.world());
             let replay = rl_sim::replay::Replay::new(world, &save, 5 * 60).expect("the save's scenario");
             return (replay.sim.clone(), Some(replay));
         }
@@ -146,6 +145,10 @@ fn scenario_of(launch: &Launch, oob_arg: Option<&String>) -> (String, Vec<String
     };
     // terrain: the sky is part of the scenario, so a save keeps it.
     let mut args = args;
+    // history: and so are the island's generation settings.
+    if launch.load.is_none() && launch.replay.is_none() && !launch.settings.to_text().is_empty() {
+        args.push(format!("world={}", launch.settings.to_text()));
+    }
     if let Some(w) = &launch.weather
         && launch.load.is_none()
     {
@@ -159,15 +162,14 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
     {
         if let Some(path) = &launch.load {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
-            let params = rl_world::WorldParams { seed: save.world_seed, size_m: save.world_size_m, spacing_m: 16 };
-            let world = std::sync::Arc::new(rl_world::World::generate(params));
+            let world = std::sync::Arc::new(save.world());
             let sim = scenario::load(world, &save).expect("the save's scenario");
             if sim.hash() != save.hash {
                 warn!("loaded {path}: state hash differs from the saved one");
             }
             return sim;
         }
-        let world = std::sync::Arc::new(rl_world::World::generate(launch.world));
+        let world = std::sync::Arc::new(rl_world::World::generate_with(launch.world, launch.settings));
         let mut sim = if name == "campaign" || name == "oob" {
             scenario::by_name(world, name, args).expect("campaign paths: fire, shock or guns; or a valid order of battle")
         } else if launch.scenario == "march" {
@@ -283,7 +285,7 @@ mod tests {
         app.world_mut().write_message(Order::BuildAndDig { side: Side::French, kind: WorkKind::Redoubt, pos, facing, bn: 0 });
         app.update();
         let s = app.world().resource::<SimRes>();
-        assert_eq!(s.sim.works.len(), before + 1);
+        assert_eq!(s.sim.works.len(), before + 1, "{:?} at {:?} on {}", s.last_rejection, pos.to_f32(), s.sim.world.ground_at(pos).name());
         assert_eq!(s.sim.bns[0].task, Some(before as u32));
         assert!(s.last_rejection.is_none());
     }
