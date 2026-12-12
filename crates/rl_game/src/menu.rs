@@ -180,7 +180,14 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
 ) {
     model.saves = saves::list();
-    model.page = Page::Title;
+    // `--menu-page island` opens straight on the island page (for screenshots).
+    let args: Vec<String> = std::env::args().collect();
+    let start = args.iter().position(|a| a == "--menu-page").and_then(|i| args.get(i + 1));
+    model.page = match start.map(String::as_str) {
+        Some("island") => Page::Island,
+        Some("campaign") => Page::Campaign,
+        _ => Page::Title,
+    };
     let mut img = Image::new_fill(
         Extent3d {
             width: PREVIEW as u32,

@@ -32,7 +32,7 @@ pub struct Resin {
     /// rgb: shallow tint (linear), a: metres of water before the bed is hidden.
     #[uniform(100)]
     pub shallow: Vec4,
-    /// rgb: deep colour (linear).
+    /// rgb: deep colour (linear), a: swell (1 open sea, 0 still water).
     #[uniform(100)]
     pub deep: Vec4,
 }
@@ -63,6 +63,13 @@ fn lin(r: f32, g: f32, b: f32) -> Vec3 {
 }
 
 pub fn material(mats: &mut Assets<WaterMaterial>, body: Body) -> Handle<WaterMaterial> {
+    // history: the sea runs a swell in from the prevailing wind and breaks
+    // in surf on the beaches; lakes only chop a little.
+    let swell = match body {
+        Body::Sea => 1.0,
+        Body::Lake => 0.25,
+        Body::River | Body::Rapids => 0.0,
+    };
     let (shallow, clarity, deep, rough, flow) = match body {
         // Sea: sandy green over the shelf, deep blue-green beyond.
         Body::Sea => (lin(0.38, 0.62, 0.58), 3.5, lin(0.05, 0.18, 0.26), 0.07, 0.0),
@@ -84,7 +91,7 @@ pub fn material(mats: &mut Assets<WaterMaterial>, body: Body) -> Handle<WaterMat
         extension: Resin {
             look: Vec4::new(0.0, flow, 0.0, 0.0),
             shallow: shallow.extend(clarity),
-            deep: deep.extend(0.0),
+            deep: deep.extend(swell),
         },
     })
 }

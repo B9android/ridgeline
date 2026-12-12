@@ -21,7 +21,7 @@ struct WaterParams {
     look: vec4<f32>,
     // rgb: shallow tint, a: clarity (m of water before the bed is hidden)
     shallow: vec4<f32>,
-    // rgb: deep colour, a: unused
+    // rgb: deep colour, a: swell 0..1 (open sea 1, lakes a little)
     deep: vec4<f32>,
 };
 
@@ -51,6 +51,16 @@ fn ripples(p: vec2<f32>, t: f32, rain: f32) -> f32 {
     h += (value_noise(p * 2.3 - vec2(t * 0.4, -t * 0.3)) - 0.5) * 0.3;
     // Rain stipples the surface.
     h += (value_noise(p * 9.0 + vec2(t * 7.0, -t * 5.0)) - 0.5) * 0.35 * rain;
+    return h;
+}
+
+// The open-sea swell: long crests rolling in from the south-west, a second
+// shorter train across them, both bending with slow noise so no line is ruled.
+fn swell(p: vec2<f32>, t: f32) -> f32 {
+    let bend = (value_noise(p * 0.012) - 0.5) * 6.0;
+    var h = sin(dot(p, vec2(0.6, 0.8)) * 0.16 + bend - t * 0.9);
+    h += 0.5 * sin(dot(p, vec2(0.95, -0.3)) * 0.27 + bend * 0.7 - t * 1.3);
+    h += 0.25 * sin(dot(p, vec2(-0.2, 0.98)) * 0.55 - t * 1.9);
     return h;
 }
 
@@ -94,7 +104,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let hz = ripples(p + vec2(0.0, e), time, rain);
     let fade = (1.0 - smoothstep(0.08, 0.6, px)) * (1.0 - t_map) * (1.0 - water.look.w);
     let amp = 0.05 * fade;
-    let bump = vec3(-(hx - h0) / e * amp, 1.0, -(hz - h0) / e * amp);
+    var bump = vec3(-(hx - h0) / e * amp, 1.0, -(hz - h0) / e * amp);
+
+    // Swell and surf, for the sea (and a little on lakes). Storms raise it.
+    let sw = water.deep.a * (1.0 - t_map) * (1.0 - water.look.w) * (1.0 + rain * 1.2);
+    if sw > 0.0 {
+        let se = 0.8;
+        let s0 = swell(xz, time);
+        let sx = swell(xz + vec2(se, 0.0), time);
+        let sz = swell(xz + vec2(0.0, se), time);
+        let samp = 0.35 * sw * (1.0 - smoothstep(0.5, 4.0, px));
+        bump += vec3(-(sx - s0) / se * samp, 0.0, -(sz - s0) / se * samp);
+        // Crests catch the light and whiten in a blow, over open water.
+        let crest = smoothstep(0.9, 1.5, s0) * deep_t * (0.15 + 0.6 * rain);
+        colour = mix(colour, vec3(0.86, 0.90, 0.90), crest * sw * 0.5);
+        // Surf: bands of foam rolling in over the last few metres of water,
+        // each one born out on the shelf and spent at the beach.
+        let reach = 4.0 * sw;
+        let band = fract(thick / 1.6 + time * 0.22 + value_noise(xz * 0.05) * 2.0);
+        let ridge = smoothstep(0.75, 0.95, band) * (1.0 - smoothstep(0.95, 1.0, band));
+        let broken = smoothstep(0.35, 0.7, value_noise(xz * 0.4 + vec2(time * 0.3, 0.0)));
+        let surf = ridge * broken * (1.0 - smoothstep(0.2, reach, thick)) * smoothstep(0.0, 0.25, thick);
+        // The wash: a sheet of foam right at the waterline.
+        let wash = (1.0 - smoothstep(0.0, 0.6 + 0.4 * sin(time * 0.7 + n * 6.0), thick)) * 0.6;
+        let foam = clamp((surf + wash * broken) * sw, 0.0, 1.0) * (1.0 - smoothstep(0.3, 2.0, px));
+        colour = mix(colour, vec3(0.93, 0.95, 0.94), foam * 0.8);
+        alpha = max(alpha, foam * 0.9);
+    }
     pbr_input.N = normalize(bump);
     pbr_input.world_normal = pbr_input.N;
 
