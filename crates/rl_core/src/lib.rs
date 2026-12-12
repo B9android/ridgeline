@@ -28,7 +28,32 @@ pub fn fx(num: i64, den: i64) -> Fx {
 pub fn isqrt_fx(v: Fx) -> Fx {
     let raw = v.to_bits();
     assert!(raw >= 0, "square root of negative number");
-    Fx::from_bits((((raw as u128) << 32).isqrt()) as i64)
+    Fx::from_bits(isqrt_u128((raw as u128) << 32) as i64)
+}
+
+/// Floor of the square root of `n` (below 2^126): exactly `u128::isqrt`.
+/// A floating-point estimate, then integer correction to the exact floor,
+/// costs a few multiplies where `u128::isqrt` loops: about three times faster.
+#[inline]
+pub fn isqrt_u128(n: u128) -> u64 {
+    // Hardware u64 <-> f64 conversions only: the u128 ones are slow library calls.
+    let est = ((n >> 64) as u64 as f64) * 18_446_744_073_709_551_616.0 + (n as u64 as f64);
+    let mut r = est.sqrt() as u64 as u128;
+    // The estimate is off by at most a few units; walk to the exact floor.
+    while r * r > n {
+        r -= 1;
+    }
+    while (r + 1) * (r + 1) <= n {
+        r += 1;
+    }
+    r as u64
+}
+
+/// `a / fxi(n)`, exactly, with an `i64` division instead of an `i128` one.
+/// Dividing the raw bits by `n` gives the same truncated result.
+#[inline]
+pub fn div_int(a: Fx, n: i64) -> Fx {
+    Fx::from_bits(a.to_bits() / n)
 }
 
 #[inline]
@@ -297,5 +322,46 @@ mod tests {
     fn streams_are_independent() {
         assert_ne!(stream_seed(1, Stream::Fire, 0), stream_seed(1, Stream::Morale, 0));
         assert_ne!(stream_seed(1, Stream::Fire, 0), stream_seed(2, Stream::Fire, 0));
+    }
+}
+
+#[cfg(test)]
+mod fast_math_tests {
+    use super::*;
+
+    #[test]
+    fn isqrt_u128_matches_std() {
+        let mut rng = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            rng = mix64(rng.wrapping_add(0x9E37_79B9_7F4A_7C15));
+            rng
+        };
+        for e in 0..96u32 {
+            let base = 1u128 << e;
+            for n in [base - 1, base, base + 1] {
+                assert_eq!(isqrt_u128(n) as u128, n.isqrt(), "n = {n}");
+            }
+        }
+        for r in [1u128, 2, 3, 46_340, 1 << 20, (1 << 47) - 1, 1 << 47] {
+            for n in [r * r - 1, r * r, r * r + 1] {
+                assert_eq!(isqrt_u128(n) as u128, n.isqrt(), "n = {n}");
+            }
+        }
+        for _ in 0..200_000 {
+            let n = ((next() as u128) << 32 | next() as u128 >> 32) >> (next() % 64);
+            assert_eq!(isqrt_u128(n) as u128, n.isqrt(), "n = {n}");
+        }
+    }
+
+    #[test]
+    fn div_int_matches_fixed_division() {
+        let mut rng = 7u64;
+        for _ in 0..200_000 {
+            rng = mix64(rng.wrapping_add(1));
+            let a = Fx::from_bits((rng as i64) >> (rng % 40));
+            for n in [2i64, 3, 100, 1000, 32_768] {
+                assert_eq!(div_int(a, n), a / fxi(n), "{a} / {n}");
+            }
+        }
     }
 }

@@ -364,6 +364,16 @@ pub struct Sim {
     fire_rng: Rng,
     morale_rng: Rng,
     command_rng: Rng,
+    /// Each battalion's slot offsets for its current formation: derived
+    /// from `formation` and `slots`, so not sim state and not hashed.
+    slot_cache: Vec<SlotCache>,
+}
+
+/// One battalion's slot offsets, `SlotParams::slot` for every slot.
+#[derive(Clone, Default)]
+struct SlotCache {
+    key: Option<(Formation, SlotParams)>,
+    at: Vec<(Fx, Fx)>,
 }
 
 impl Sim {
@@ -390,6 +400,7 @@ impl Sim {
             armies,
             bns: Vec::new(),
             soldiers: Soldiers::default(),
+            slot_cache: Vec::new(),
             works: Vec::new(),
             log: Vec::new(),
             shots: [0; 2],
@@ -918,39 +929,62 @@ impl Sim {
         let cond = self.weather.conditions();
         let s = &mut self.soldiers;
         let world = &self.world;
+        let cache = &mut self.slot_cache;
+        let jt = (self.tick / 40) as i64;
+        // `going / 100` for every going a cell can have, so a man's step
+        // costs no 128-bit division (same values: see rl_core::div_int).
+        let mut going_k = [None::<Fx>; 256];
         // Aggregated battalions' men are not stepped one by one.
-        let live = self.bns.iter().filter(|b| !b.aggregated).flat_map(|b| b.first as usize..(b.first + b.men) as usize);
-        for k in live {
-            if s.state[k] != SoldierState::Ok {
-                continue;
-            }
-            let b = &self.bns[s.bn[k] as usize];
-            let (r, f) = b.slots.slot(b.formation, s.slot[k]);
+        for b in self.bns.iter().filter(|b| !b.aggregated) {
             // Slot error grows as cohesion falls: a shaken unit looks ragged.
             let err = (ONE - b.cohesion) * fx(12, 10);
-            let jitter = V2::new(
-                Fx::from_num(rl_core::lattice(k as u64, (self.tick / 40) as i64, 0)) / fxi(32_768),
-                Fx::from_num(rl_core::lattice(k as u64, (self.tick / 40) as i64, 1)) / fxi(32_768),
-            )
-            .scale(err);
-            let target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
-            let gap = target - s.pos[k];
-            let d = gap.len();
-            let pace = match (b.kind, d > fxi(3)) {
-                (Arm::Cavalry, true) => fxi(10),
-                (Arm::Cavalry, false) => fxi(8),
-                (_, true) => fx(25, 10),
-                (_, false) => fx(16, 10),
-            };
-            let going = Fx::from_num(world.going_in(s.pos[k], &cond).max(10)) / fxi(100);
-            let step = pace * going * Fx::from_num(s.stride[k]) / fxi(1000) * dt();
-            s.pos[k] = s.pos[k].approach(target, step);
-            s.facing[k] = if d > fx(5, 10) {
-                gap.norm()
-            } else {
-                let (fr, ff) = b.slots.slot_facing(b.formation, s.slot[k]);
-                V2::local_to_world(b.facing, fr, ff)
-            };
+            let (fast, slow) = if b.kind == Arm::Cavalry { (fxi(10), fxi(8)) } else { (fx(25, 10), fx(16, 10)) };
+            let i = b.id as usize;
+            if cache.len() <= i {
+                cache.resize_with(i + 1, SlotCache::default);
+            }
+            let c = &mut cache[i];
+            if c.key != Some((b.formation, b.slots)) {
+                c.key = Some((b.formation, b.slots));
+                c.at.clear();
+            }
+            for k in b.first as usize..(b.first + b.men) as usize {
+                if s.state[k] != SoldierState::Ok {
+                    continue;
+                }
+                let sl = s.slot[k] as usize;
+                if c.at.len() <= sl {
+                    let from = c.at.len() as u32;
+                    c.at.extend((from..=sl as u32).map(|q| b.slots.slot(b.formation, q)));
+                }
+                let (r, f) = c.at[sl];
+                // lattice() / 32768, exactly: the raw bits shifted.
+                let jitter = V2::new(
+                    Fx::from_bits(rl_core::lattice(k as u64, jt, 0) << 17),
+                    Fx::from_bits(rl_core::lattice(k as u64, jt, 1) << 17),
+                )
+                .scale(err);
+                let target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
+                let gap = target - s.pos[k];
+                // One square root serves the pace, the step and the facing.
+                // A man standing in his place (the usual case) needs none.
+                let d = if gap == V2::ZERO { ZERO } else { gap.len() };
+                let pace = if d > fxi(3) { fast } else { slow };
+                let g = world.going_in(s.pos[k], &cond).max(10);
+                let going = match going_k.get_mut(g as usize) {
+                    Some(slot) => *slot.get_or_insert_with(|| rl_core::div_int(fxi(g), 100)),
+                    None => rl_core::div_int(fxi(g), 100),
+                };
+                let step = rl_core::div_int(pace * going * Fx::from_num(s.stride[k]), 1000) * dt();
+                // V2::approach and V2::norm, with `d` for their lengths.
+                s.pos[k] = if d <= step || d == Fx::ZERO { target } else { s.pos[k] + gap.scale(step / d) };
+                s.facing[k] = if d > fx(5, 10) {
+                    if d <= fx(1, 1000) { V2::ZERO } else { V2::new(gap.x / d, gap.y / d) }
+                } else {
+                    let (fr, ff) = b.slots.slot_facing(b.formation, s.slot[k]);
+                    V2::local_to_world(b.facing, fr, ff)
+                };
+            }
         }
     }
 
