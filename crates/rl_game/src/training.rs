@@ -51,7 +51,12 @@ fn spawn_card(mut commands: Commands, s: Res<SimRes>, fonts: Res<HudFonts>) {
             c.spawn(label(&fonts.body, t.drill.brief(), 14.0, INK_SOFT));
             // Laid out with its first text: a node that starts empty keeps
             // an empty line's height.
-            c.spawn((label(&fonts.body, readout_text(&s.sim).unwrap_or_default(), 14.0, INK), Readout));
+            c.spawn((
+                label(&fonts.body, readout_text(&s.sim).unwrap_or_default(), 14.0, INK),
+                // Room for two lines, as the numbers change.
+                Node { min_height: px(40), ..default() },
+                Readout,
+            ));
         });
 }
 
