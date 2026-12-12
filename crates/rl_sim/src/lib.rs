@@ -33,6 +33,8 @@ pub mod weather;
 pub mod will;
 pub mod operational;
 pub mod logistics;
+pub mod prof;
+pub mod testkit;
 pub use combat::Morale;
 pub use command::{Contact, Courier, Directive, Intent, Officer};
 pub use formation::{Formation, SlotParams};
@@ -364,6 +366,17 @@ pub struct Sim {
     fire_rng: Rng,
     morale_rng: Rng,
     command_rng: Rng,
+    /// Each battalion's slot offsets for its formation, so the soldier step
+    /// need not work them out for every man every tick. Derived data: not
+    /// hashed, rebuilt whenever the formation or slot shape differs.
+    slot_cache: Vec<SlotCache>,
+}
+
+/// Slot offsets `(right, forward)` for one battalion's formation and shape.
+#[derive(Clone, Debug, Default)]
+struct SlotCache {
+    key: Option<(Formation, SlotParams)>,
+    offsets: Vec<(Fx, Fx)>,
 }
 
 impl Sim {
@@ -372,6 +385,7 @@ impl Sim {
         let smoke = smoke::SmokeField::new(world.battle_site().0, seed);
         let roads = Arc::new(roads::RoadNet::build(&world));
         Sim {
+            slot_cache: Vec::new(),
             roads,
             lod: false,
             op_k: 1,
@@ -743,38 +757,39 @@ impl Sim {
     pub fn step(&mut self) {
         // M9: on a quiet campaign day one step covers a whole minute.
         let k = if self.quiet() { operational::OP_TICKS } else { 1 };
+        prof::step(k != 1);
         self.op_k = k as i64;
         // terrain: the sky and the ground first, so every system sees this tick's weather.
         // Hour of the day: the clock runs on past 24 h in a campaign.
         let hour = self.time_of_day_s() / 3600 % 24;
-        for t in 0..k {
+        phase!(0, for t in 0..k {
             self.weather.step(self.tick + t, hour);
-        }
-        self.campaign_step();
-        self.report_step();
-        self.officer_step();
-        self.courier_step();
-        self.dispatch_step();
-        self.custom_step();
-        self.formation_step();
+        });
+        phase!(1, self.campaign_step());
+        phase!(2, self.report_step());
+        phase!(3, self.officer_step());
+        phase!(4, self.courier_step());
+        phase!(5, self.dispatch_step());
+        phase!(6, self.custom_step());
+        phase!(7, self.formation_step());
         // On a quiet campaign day every unit is a column aggregate: no one
         // can shoot, charge or be frightened, so skip the battle systems.
         // M9: a quiet minute has no one in reach of the enemy.
         if k == 1 && (!self.lod || self.bns.iter().any(|b| !b.aggregated && b.alive > 0)) {
-            self.fire_step();
-            self.shock_step();
-            self.morale_step();
+            phase!(8, self.fire_step());
+            phase!(9, self.shock_step());
+            phase!(10, self.morale_step());
         }
-        self.will_step();
-        self.march_step();
-        self.train_step();
-        self.battalion_move_step();
-        self.works_step();
+        phase!(11, self.will_step());
+        phase!(12, self.march_step());
+        phase!(13, self.train_step());
+        phase!(14, self.battalion_move_step());
+        phase!(15, self.works_step());
         if k == 1 {
-            self.soldier_step();
-            self.smoke_step();
+            phase!(16, self.soldier_step());
+            phase!(17, self.smoke_step());
         } else {
-            self.place_men();
+            phase!(17, self.place_men());
         }
         self.tick += k;
         self.op_k = 1;
@@ -918,39 +933,69 @@ impl Sim {
         let cond = self.weather.conditions();
         let s = &mut self.soldiers;
         let world = &self.world;
-        // Aggregated battalions' men are not stepped one by one.
-        let live = self.bns.iter().filter(|b| !b.aggregated).flat_map(|b| b.first as usize..(b.first + b.men) as usize);
-        for k in live {
-            if s.state[k] != SoldierState::Ok {
+        let epoch = (self.tick / 40) as i64;
+        // Ground going as a fraction, for every value `going_in` gives.
+        let going_frac: [Fx; 256] = std::array::from_fn(|g| Fx::from_num(g as i64) / fxi(100));
+        self.slot_cache.resize_with(self.bns.len(), SlotCache::default);
+        for (b, c) in self.bns.iter().zip(&mut self.slot_cache) {
+            if b.aggregated || c.key == Some((b.formation, b.slots)) {
                 continue;
             }
-            let b = &self.bns[s.bn[k] as usize];
-            let (r, f) = b.slots.slot(b.formation, s.slot[k]);
+            c.key = Some((b.formation, b.slots));
+            let n = b.slots.companies * b.slots.per_company;
+            c.offsets = (0..n).map(|k| b.slots.slot(b.formation, k)).collect();
+        }
+        let cache = &self.slot_cache;
+        // Hot loop: a battle steps every man four times a second. Each
+        // battalion's constants are hoisted, and the gap's length is taken
+        // once and reused where `norm` and `approach` would take it again.
+        // The arithmetic is the same, operation for operation, so the result
+        // is bit-identical to the plain version (the golden hashes check it).
+        for (b, c) in self.bns.iter().zip(cache).filter(|(b, _)| !b.aggregated) {
             // Slot error grows as cohesion falls: a shaken unit looks ragged.
             let err = (ONE - b.cohesion) * fx(12, 10);
-            let jitter = V2::new(
-                Fx::from_num(rl_core::lattice(k as u64, (self.tick / 40) as i64, 0)) / fxi(32_768),
-                Fx::from_num(rl_core::lattice(k as u64, (self.tick / 40) as i64, 1)) / fxi(32_768),
-            )
-            .scale(err);
-            let target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
-            let gap = target - s.pos[k];
-            let d = gap.len();
-            let pace = match (b.kind, d > fxi(3)) {
-                (Arm::Cavalry, true) => fxi(10),
-                (Arm::Cavalry, false) => fxi(8),
-                (_, true) => fx(25, 10),
-                (_, false) => fx(16, 10),
+            let (pace_far, pace_near) = match b.kind {
+                Arm::Cavalry => (fxi(10), fxi(8)),
+                _ => (fx(25, 10), fx(16, 10)),
             };
-            let going = Fx::from_num(world.going_in(s.pos[k], &cond).max(10)) / fxi(100);
-            let step = pace * going * Fx::from_num(s.stride[k]) / fxi(1000) * dt();
-            s.pos[k] = s.pos[k].approach(target, step);
-            s.facing[k] = if d > fx(5, 10) {
-                gap.norm()
-            } else {
-                let (fr, ff) = b.slots.slot_facing(b.formation, s.slot[k]);
-                V2::local_to_world(b.facing, fr, ff)
-            };
+            for k in b.first as usize..(b.first + b.men) as usize {
+                if s.state[k] != SoldierState::Ok {
+                    continue;
+                }
+                let sl = s.slot[k];
+                let (r, f) = match c.offsets.get(sl as usize) {
+                    Some(&o) => o,
+                    None => b.slots.slot(b.formation, sl),
+                };
+                // lattice / 32768 is exact in Q32.32, so a shift gives the same bits.
+                let jitter = V2::new(
+                    Fx::from_bits(rl_core::lattice(k as u64, epoch, 0) << 17),
+                    Fx::from_bits(rl_core::lattice(k as u64, epoch, 1) << 17),
+                )
+                .scale(err);
+                let target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
+                let gap = target - s.pos[k];
+                if gap == V2::ZERO {
+                    // On his mark: he stays and faces his slot's way.
+                    let (fr, ff) = b.slots.slot_facing(b.formation, s.slot[k]);
+                    s.facing[k] = V2::local_to_world(b.facing, fr, ff);
+                    continue;
+                }
+                let d = gap.len();
+                let pace = if d > fxi(3) { pace_far } else { pace_near };
+                let g = world.going_in(s.pos[k], &cond).max(10);
+                let going = if g < 256 { going_frac[g as usize] } else { Fx::from_num(g) / fxi(100) };
+                let step = pace * going * Fx::from_num(s.stride[k]) / fxi(1000) * dt();
+                // V2::approach, with its length already known.
+                s.pos[k] = if d <= step { target } else { s.pos[k] + gap.scale(step / d) };
+                s.facing[k] = if d > fx(5, 10) {
+                    // V2::norm, likewise (d > 0.5 > 0.001 here).
+                    V2::new(gap.x / d, gap.y / d)
+                } else {
+                    let (fr, ff) = b.slots.slot_facing(b.formation, s.slot[k]);
+                    V2::local_to_world(b.facing, fr, ff)
+                };
+            }
         }
     }
 
