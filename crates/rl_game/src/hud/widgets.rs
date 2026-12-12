@@ -1,6 +1,7 @@
 //! Small pieces the sheets and menus share: paper buttons with a gilt edge
 //! on hover, choice rows where one option is pressed in, and headings.
 //! They work in every app state (the main menu has no HUD around it).
+//! Buttons lift a touch under the pointer (`ui_motion`).
 
 use super::theme::*;
 use bevy::{picking::hover::Hovered, prelude::*};
@@ -11,7 +12,7 @@ pub fn plugin(app: &mut App) {
 
 /// A clickable paper control. `on` draws it pressed in (a chosen option).
 #[derive(Component, Clone, Copy, Default)]
-#[require(Hovered)]
+#[require(Hovered, crate::ui_motion::Lift)]
 pub struct PaperButton {
     pub on: bool,
     pub disabled: bool,

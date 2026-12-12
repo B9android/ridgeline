@@ -60,7 +60,6 @@ struct Streamer {
     world: Arc<World>,
     origin: Origin,
     chunks: Vec<Chunk>,
-    flat: Handle<StandardMaterial>,
     /// graphics: the trees' material, which bends them in the wind.
     leaves: Handle<crate::clouds::FoliageMaterial>,
 }
@@ -155,7 +154,7 @@ fn setup(
     spawn_water(&mut commands, &mut meshes, &mut waters, &world, &origin);
     spawn_roads(&mut commands, &mut meshes, &flat, &world, &origin);
     crate::landmarks::spawn_landmarks(&mut commands, &mut meshes, &mut materials, &flat, &world, &origin);
-    commands.insert_resource(Streamer { world, origin: *origin, chunks, flat, leaves });
+    commands.insert_resource(Streamer { world, origin: *origin, chunks, leaves });
 }
 
 /// Trees, so the zoom bands can hide them on the map.

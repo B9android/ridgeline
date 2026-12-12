@@ -11,6 +11,7 @@ use crate::{
     command_ui::EventLog,
     sim_bridge::{Order, SimRes},
     to3,
+    ui_motion::{Appear, Flash, glow_edge, spinner},
 };
 use bevy::prelude::*;
 use rl_sim::{Command, Directive, Intent, Sim};
@@ -67,6 +68,11 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
             for i in 0..LOG_ROWS {
                 p.spawn((
                     LogRow(i),
+                    // motion: news slides in at the top and glows; the rest
+                    // step down.
+                    Appear::slide(Vec2::ZERO, 0.35),
+                    glow_edge(1.0),
+                    Flash::new(GILT, 1.6),
                     Node {
                         flex_direction: FlexDirection::Row,
                         column_gap: px(8),
@@ -104,11 +110,23 @@ fn setup(mut commands: Commands, fonts: Res<HudFonts>) {
         .with_children(|col| {
             for i in 0..SLIP_ROWS {
                 col.spawn((
-                    paper(Node { padding: UiRect::axes(px(12), px(3)), display: Display::None, ..default() }),
+                    paper(Node {
+                        padding: UiRect::axes(px(12), px(3)),
+                        column_gap: px(7),
+                        align_items: AlignItems::Center,
+                        display: Display::None,
+                        ..default()
+                    }),
                     Slip(i),
                     Pickable::IGNORE,
-                    children![(label(&f.body, "", 15.0, INK), Pickable::IGNORE)],
-                ));
+                    // motion: a slip drops in under the bar.
+                    Appear::slide(Vec2::new(0.0, -12.0), 0.3).with_scale(0.94),
+                ))
+                .with_children(|s| {
+                    s.spawn((label(&f.body, "", 15.0, INK), Pickable::IGNORE));
+                    // motion: a rowel turns while the courier rides.
+                    spinner(s, 12.0, INK_SOFT, ());
+                });
             }
         });
 }
@@ -128,20 +146,31 @@ fn tone(line: &str) -> Color {
 
 fn show_log(
     log: Res<EventLog>,
-    mut rows: Query<(&LogRow, &mut Node)>,
+    mut rows: Query<(&LogRow, &mut Node, &mut Appear, &mut Flash)>,
     mut times: Query<(&LogTime, &mut Text), Without<LogText>>,
     mut texts: Query<(&LogText, &mut Text, &mut TextColor), Without<LogTime>>,
     mut empty: Query<&mut Node, (With<LogEmpty>, Without<LogRow>)>,
+    mut last: Local<Option<(i64, String)>>,
 ) {
     if !log.is_changed() {
         return;
     }
     let newest: Vec<&(i64, String)> = log.lines.iter().rev().take(LOG_ROWS).collect();
+    let fresh = newest.first().is_some_and(|n| last.as_ref() != Some(*n));
+    *last = newest.first().map(|n| (*n).clone());
     for mut n in &mut empty {
         show(&mut n, newest.is_empty());
     }
-    for (row, mut node) in &mut rows {
+    for (row, mut node, mut appear, mut flash) in &mut rows {
         show(&mut node, row.0 < newest.len());
+        if fresh {
+            if row.0 == 0 {
+                appear.replay_from(Vec2::new(28.0, 0.0));
+                flash.fire_in(tone(&newest[0].1).with_alpha(0.9));
+            } else {
+                appear.replay_from(Vec2::new(0.0, -14.0));
+            }
+        }
     }
     for (t, mut text) in &mut times {
         if let Some((at, _)) = newest.get(t.0) {
@@ -287,11 +316,19 @@ fn cap_first(s: &str) -> String {
 fn show_slips(
     slips: Res<Slips>,
     time: Res<Time>,
-    mut q: Query<(&Slip, &mut Node, &mut BackgroundColor, &mut BorderColor, &Children)>,
+    mut q: Query<(&Slip, &mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &mut Appear)>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
+    mut rowels: Query<&mut Node, (With<crate::ui_motion::Spin>, Without<Slip>)>,
+    mut newest: Local<f32>,
 ) {
     let now = time.elapsed_secs();
-    for (slip, mut node, mut bg, mut border, kids) in &mut q {
+    let born = slips.0.back().map_or(*newest, |s| s.2);
+    let fresh = born != *newest;
+    *newest = born;
+    for (slip, mut node, mut bg, mut border, kids, mut appear) in &mut q {
+        if fresh && slip.0 == 0 {
+            appear.replay();
+        }
         let item = slips.0.iter().rev().nth(slip.0);
         show(&mut node, item.is_some());
         let Some((line, color, born)) = item else {
@@ -306,6 +343,11 @@ fn show_slips(
         {
             set_text(&mut text, line);
             tc.0 = color.with_alpha(a);
+        }
+        if let Some(&k) = kids.get(1)
+            && let Ok(mut n) = rowels.get_mut(k)
+        {
+            show(&mut n, line.starts_with("Orders to"));
         }
     }
 }
