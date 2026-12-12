@@ -52,6 +52,23 @@ pub const TAG_BEAT: u32 = 1 << 19;
 pub const TAG_FLAG: u32 = 1 << 20;
 /// graphics: lies still (the fallen).
 pub const TAG_STILL: u32 = 1 << 21;
+/// The musket drill (see `drill_place` in figure.wesl): bits 22..23 the
+/// state, bits 24..30 the progress through the reload cycle.
+pub const TAG_DRILL_SHIFT: u32 = 22;
+pub const TAG_PROGRESS_SHIFT: u32 = 24;
+
+/// The drill bits of a figure's tag.
+pub fn drill_bits(d: rl_sim::Drill) -> u32 {
+    match d {
+        rl_sim::Drill::Shoulder => 0,
+        rl_sim::Drill::Cycle(f) => (1 << TAG_DRILL_SHIFT) | (((f.clamp(0.0, 1.0) * 127.0) as u32) << TAG_PROGRESS_SHIFT),
+        rl_sim::Drill::Ready => 2 << TAG_DRILL_SHIFT,
+        rl_sim::Drill::Present => 3 << TAG_DRILL_SHIFT,
+    }
+}
+
+/// How long a man takes to fall, seconds.
+const FALL_S: f32 = 0.7;
 
 /// graphics: whether a battalion is out of the fight: no shot fired or taken
 /// for a quarter of a minute, not charging. Its men stand easy and fidget.
@@ -69,7 +86,7 @@ impl Plugin for UnitsPlugin {
         embedded_asset!(app, "figure_prepass.wesl");
         app.add_plugins(MaterialPlugin::<FigureMaterial>::default());
         app.add_systems(OnEnter(AppState::Battle), setup)
-            .add_systems(Update, (spawn_new, sync_figures).chain().in_set(GameSet::Sync));
+            .add_systems(Update, (spawn_new, track_fallen, sync_figures).chain().in_set(GameSet::Sync));
     }
 }
 
@@ -114,6 +131,38 @@ impl FigureKit {
     }
 }
 
+/// When each man was first seen down, sim seconds (NaN: standing; -inf:
+/// down before the battle was first drawn, so he lies still from the start).
+#[derive(Resource, Default)]
+struct Fallen {
+    at: Vec<f32>,
+    started: bool,
+}
+
+/// Note the moment each man goes down, so he can be drawn falling.
+/// Runs in every zoom band, so men struck while the camera was far off lie
+/// still when it comes back in.
+fn track_fallen(s: Res<SimRes>, mut fallen: ResMut<Fallen>) {
+    let sim = &s.sim;
+    let now = sim.tick as f32 / rl_sim::TICKS_PER_SEC as f32 + s.sub_tick_s();
+    let first = !fallen.started;
+    fallen.started = true;
+    let n = sim.soldiers.len();
+    if fallen.at.len() < n {
+        fallen.at.resize(n, f32::NAN);
+    }
+    for k in 0..n {
+        let down = sim.soldiers.state[k] == SoldierState::Down;
+        let at = &mut fallen.at[k];
+        if down && at.is_nan() {
+            *at = if first { f32::NEG_INFINITY } else { now };
+        } else if !down && !at.is_nan() {
+            // A replay scrubbed back: he stands again.
+            *at = f32::NAN;
+        }
+    }
+}
+
 /// How many soldiers and battalions already have figures.
 #[derive(Resource, Default)]
 struct Spawned {
@@ -151,6 +200,7 @@ fn setup(
         dressed: Vec::new(),
     });
     commands.insert_resource(Spawned::default());
+    commands.insert_resource(Fallen::default());
 }
 
 /// Give figures to every soldier and battalion that has none yet: all of
@@ -201,6 +251,7 @@ fn sync_figures(
     mut guns: Query<(&Gun, &mut Transform), Without<Figure>>,
     mut cost: ResMut<crate::capture::Costs>,
     band: Option<Res<crate::bands::ZoomBand>>,
+    fallen: Res<Fallen>,
 ) {
     // Figures are hidden in the far bands; don't pay to place them.
     if band.is_some_and(|b| b.0.is_some_and(|b| b != crate::bands::Band::Figures)) {
@@ -223,21 +274,31 @@ fn sync_figures(
         let (x, y) = (ax + (bx - ax) * alpha, ay + (by - ay) * alpha);
         let (fx, fy) = sim.soldiers.facing[k].to_f32();
         if sim.soldiers.state[k] == SoldierState::Down {
-            // Fallen: laid on his back across his last facing.
-            // Only write what changed, so still figures cost no transform work.
+            // Struck: he staggers back and falls, then lies on his back
+            // across his last facing. Only write what changed, so still
+            // figures cost no transform work.
+            let now = sim.tick as f32 / rl_sim::TICKS_PER_SEC as f32 + s.sub_tick_s();
+            let since = fallen.at.get(k).map_or(f32::INFINITY, |&a| if a.is_nan() { f32::INFINITY } else { now - a });
+            let u = (since / FALL_S).clamp(0.0, 1.0);
+            // Knees go first, then he topples, faster as he goes.
+            let tip = u * u * (3.0 - 2.0 * u);
+            let angle = std::f32::consts::FRAC_PI_2 * tip * tip.sqrt();
+            let back = 0.35 * tip;
             tr.set_if_neq(Transform {
-                translation: to3(&origin, x, y, w.height_f32(x, y) + 0.12),
-                rotation: facing_rotation(fx, fy) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                translation: to3(&origin, x - fx * back, y - fy * back, w.height_f32(x, y) + 0.12 * tip - 0.25 * (u * (1.0 - u))),
+                rotation: facing_rotation(fx, fy) * Quat::from_rotation_x(angle),
                 scale: Vec3::ONE,
             });
-            tag.set_if_neq(MeshTag::new((k as u32 & 0xffff) | TAG_STILL));
+            tag.set_if_neq(MeshTag::new((k as u32 & 0xffff) | if u >= 1.0 { TAG_STILL } else { 0 }));
             continue;
         }
         let moving = (bx - ax).abs() + (by - ay).abs() > 0.02 && !s.paused;
         let b = &sim.bns[sim.soldiers.bn[k] as usize];
         let quad = b.kind == Arm::Cavalry;
         let ease = !moving && at_ease(sim, b);
-        let bits = (k as u32 & 0xffff) | if moving { TAG_MOVING } else { 0 } | if quad { TAG_QUAD } else { 0 } | if ease { TAG_EASE } else { 0 };
+        // The musket drill: on the march muskets stay shouldered.
+        let drill = if moving || quad { 0 } else { drill_bits(sim.drill(k, alpha)) };
+        let bits = (k as u32 & 0xffff) | if moving { TAG_MOVING } else { 0 } | if quad { TAG_QUAD } else { 0 } | if ease { TAG_EASE } else { 0 } | drill;
         tag.set_if_neq(MeshTag::new(bits));
         tr.set_if_neq(Transform { translation: to3(&origin, x, y, w.height_f32(x, y)), rotation: facing_rotation(fx, fy), scale: Vec3::ONE });
     }

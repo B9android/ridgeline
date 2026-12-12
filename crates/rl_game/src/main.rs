@@ -6,7 +6,7 @@
 //!
 //! Controls: WASD/arrows pan | Q/E rotate | R/F tilt | wheel zoom |
 //! left-click select (Shift adds, Tab all) | right-click march the selection
-//! (or all foot) | 1/2/3 line/column/square |
+//! (or all foot) | 1/2/3 line/column/square | V fire at will, by volley, by rank |
 //! B cycle blueprints, left-click place (nearest French battalion digs it) |
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
 //! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
@@ -33,6 +33,7 @@ mod clouds;
 mod command;
 mod command_ui;
 mod effects;
+mod fire;
 mod hud;
 mod input;
 mod landmarks;
@@ -216,6 +217,7 @@ impl Plugin for RidgelinePlugin {
                 hud::HudPlugin,
                 capture::CapturePlugin,
                 effects::EffectsPlugin,
+                fire::FirePlugin,
                 bands::BandsPlugin,
                 towns::TownsPlugin,
                 command_ui::CommandUiPlugin,
