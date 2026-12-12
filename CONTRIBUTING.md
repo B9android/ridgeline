@@ -20,7 +20,7 @@ The default suite must stay fast. Tests are in three tiers:
 | Command | What runs | Time (4 cores, release) |
 |---|---|---|
 | `cargo test-fast` | every test that finishes in seconds | about 45 s once built |
-| `cargo test-slow` | adds the slow tier: tests of about a minute each | about 2 min more |
+| `cargo test-slow` | adds the slow tier: tests of about a minute each | about 4 min in all |
 | `cargo test-long` | only the ignored long sim runs (10-day and 20-day campaigns, 150-duel balance, 60 km month) | up to hours |
 
 The aliases are in `.cargo/config.toml`. To run one long test: `cargo test --release -p rl_sim --test m7_custom -- --ignored a_ten_day`.
@@ -34,6 +34,8 @@ fn my_test() { ... }
 ```
 
 If it takes many minutes (whole campaigns, many-seed balance sweeps), mark it `#[ignore = "why it is long: run with --release -- --ignored"]`. Prefer a short test of the specific rule (one town, one duel in contact, a few hours of sim) over a long run that happens to cover it, and keep long runs for balance and end-to-end checks.
+
+**Optimising the sim.** A speed-up must not change results. `cargo run --release -p rl_sim --example prof_duel -- 7200` fights a two-hour battle and prints the state hash and a hash of every soldier every ten simulated minutes: run it before and after your change and diff the output. It is also a good target for `perf record`.
 
 **Don't run the long tier by default.** Run it only when you change balance, the marshal or campaign flow, and then only the test that covers your change.
 

@@ -184,6 +184,40 @@ fn a_campaign_is_dressed_and_its_officers_have_traits() {
     let _ = V2::ZERO;
 }
 
+/// The quick check behind the M7 exit test below: on each of its three
+/// seeds the first six campaign hours, battles included, come out the
+/// same twice, and a game cloned at the third hour goes on the same as the
+/// original. Determinism bugs show within hours, so the 10-day runs stay
+/// in the long tier.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier, about a minute: run with cargo test-slow")]
+fn the_first_campaign_hours_are_deterministic_on_any_seed() {
+    let hour = rl_sim::campaign::HOUR;
+    std::thread::scope(|scope| {
+        for seed in [7u64, 1809, 424_242] {
+            scope.spawn(move || {
+                let w = Arc::new(World::generate(WorldParams { seed, size_m: 12_288, spacing_m: 16 }));
+                let new = || scenario::campaign(w.clone(), [rl_sim::campaign::Path::Shock, rl_sim::campaign::Path::Guns], 1);
+                let run = |sim: &mut rl_sim::Sim, to: u64| {
+                    while sim.tick < to {
+                        sim.step();
+                    }
+                };
+                let (mut a, mut b) = (new(), new());
+                run(&mut a, 3 * hour);
+                run(&mut b, 3 * hour);
+                assert_eq!(a.hash(), b.hash(), "seed {seed}: hour 3");
+                let mut c = a.clone();
+                run(&mut a, 6 * hour);
+                run(&mut b, 6 * hour);
+                run(&mut c, 6 * hour);
+                assert_eq!(a.hash(), b.hash(), "seed {seed}: hour 6");
+                assert_eq!(a.hash(), c.hash(), "seed {seed}: a clone taken at hour 3");
+            });
+        }
+    });
+}
+
 /// M7 exit test: a 10-day campaign completes headless and deterministically
 /// on any seed (here, three).
 #[test]
