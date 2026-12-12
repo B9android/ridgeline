@@ -10,7 +10,7 @@ use super::{
     widgets::{PaperButton, button_with},
 };
 use crate::{AppState, GameSet, camera::CamRig, command_ui::Menu, sim_bridge::SimRes};
-use bevy::{input::mouse::AccumulatedMouseMotion, picking::events::PointerClick, prelude::*, window::PrimaryWindow};
+use bevy::{picking::events::PointerClick, prelude::*, window::PrimaryWindow};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(OnEnter(AppState::Battle), setup)
@@ -87,11 +87,10 @@ fn on_click(mut click: On<PointerClick>, tabs: Query<&Tab>, mut screen: ResMut<S
     *screen = if *screen == want { Screen::None } else { want };
 }
 
-/// Edge panning and middle-button turning.
+/// Edge panning (middle-drag turning is in camera.rs).
 fn mouse_camera(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
     windows: Query<&Window, With<PrimaryWindow>>,
     screen: Res<Screen>,
     mut hp: ResMut<HudPointer>,
@@ -100,10 +99,8 @@ fn mouse_camera(
     if *screen != Screen::None {
         return;
     }
+    // Middle-drag orbit lives in camera.rs; don't pan while it is held.
     if mouse.pressed(MouseButton::Middle) {
-        let d = motion.delta;
-        rig.yaw -= d.x * 0.005;
-        rig.pitch = (rig.pitch + d.y * 0.004).clamp(0.12, 1.45);
         return;
     }
     let Ok(w) = windows.single() else { return };

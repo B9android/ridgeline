@@ -54,6 +54,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudPointer>()
+            .init_resource::<Notice>()
             .add_systems(Startup, theme::load_fonts.run_if(not(resource_exists::<HudFonts>)))
             .add_systems(PreUpdate, pointer.after(PickingSystems::Last).run_if(in_state(AppState::Battle)))
             .add_systems(Update, fly_camera.in_set(GameSet::Present).before(crate::camera::camera_control))
@@ -95,6 +96,8 @@ pub struct HudPointer {
     press_right: bool,
     /// Fly the camera to this point (world metres).
     pub fly_to: Option<Vec2>,
+    /// polish: the "until news" button was clicked this frame.
+    pub hurry: bool,
 }
 
 impl HudPointer {
@@ -103,6 +106,11 @@ impl HudPointer {
         self.press.push(k);
     }
 }
+
+/// polish: a word for the player from the client itself (an order that
+/// found no one to obey it), shown as a refused slip.
+#[derive(Resource, Default)]
+pub struct Notice(pub Option<String>);
 
 /// An order that needs a point: the key it stands for (None: march, the
 /// right-click order) and the words for the prompt.
@@ -119,6 +127,8 @@ pub enum Action {
     Key(KeyCode),
     /// Ask for a point, then act as this pick.
     Pick(Pick),
+    /// polish: run the clock flat out until the next dispatch.
+    Hurry,
 }
 
 /// A hover tip for a HUD element (the tooltip shows the nearest one up the
@@ -134,6 +144,7 @@ fn on_action(mut click: On<PointerClick>, actions: Query<&Action>, mut hp: ResMu
     match action {
         Action::Key(k) => hp.press(k),
         Action::Pick(p) => hp.targeting = if hp.targeting == Some(p) { None } else { Some(p) },
+        Action::Hurry => hp.hurry = true,
     }
 }
 
