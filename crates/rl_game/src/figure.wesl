@@ -16,6 +16,50 @@ struct FigureParams {
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> figure: FigureParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> sky: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> sun: vec4<f32>;
+
+// graphics: the cloud field, the same as `clouds::cover` in clouds.rs, so the
+// shadows lie under the clouds drawn in the sky.
+//   sky: xy shift (render x / -z to cloud-field metres), z cover 0..1,
+//        w cloud base (render y)
+//   sun: xyz toward the sun (or moon), w shadow strength
+fn cloud_hash(i: i32, j: i32) -> u32 {
+    var x = (bitcast<u32>(i) * 0x9E3779B9u) ^ (bitcast<u32>(j) * 0x85EBCA6Bu);
+    x = x ^ (x >> 15u);
+    x = x * 0x2C1B3C6Du;
+    return x ^ (x >> 12u);
+}
+
+fn cloud_cover(q: vec2<f32>, cover: f32) -> f32 {
+    let size = 420.0;
+    let cell = floor(q / size);
+    var d = 0.0;
+    for (var dj = -1; dj <= 1; dj++) {
+        for (var di = -1; di <= 1; di++) {
+            let i = i32(cell.x) + di;
+            let j = i32(cell.y) + dj;
+            let h = cloud_hash(i, j);
+            if f32(h & 0xffffu) / 65536.0 < cover {
+                let jit = vec2(f32((h >> 16u) & 0xffu), f32(h >> 24u)) / 255.0;
+                let centre = (vec2(f32(i), f32(j)) + 0.2 + 0.6 * jit) * size;
+                let h2 = cloud_hash(i32(h & 0x7fffffffu), 7);
+                let r = size * (0.34 + 0.24 * f32(h2 & 0xffu) / 255.0) * (0.8 + 0.6 * cover * cover);
+                d = max(d, smoothstep(r, r * 0.45, length(q - centre)));
+            }
+        }
+    }
+    return d;
+}
+
+// How much cloud shadow falls on a render-space point, 0..strength.
+fn cloud_shade(p: vec3<f32>, sky: vec4<f32>, sun: vec4<f32>) -> f32 {
+    if sun.w <= 0.0 || sun.y <= 0.02 {
+        return 0.0;
+    }
+    let q = p + sun.xyz * ((sky.w - p.y) / sun.y);
+    return cloud_cover(vec2(q.x, -q.z) + sky.xy, sky.z) * sun.w;
+}
 
 // graphics: the pose of one figure this frame. Shared word for word with
 // `figure.wesl` / `figure_prepass.wesl` so shadows and depth match.
@@ -123,7 +167,9 @@ fn vertex(vin: Vertex) -> VertexOutput {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, vin.instance_index);
 @if(VERTEX_COLORS) {
     // Hand-painted figures: each one's paint is a touch lighter or darker.
-    let shade = 0.9 + 0.16 * fract(f32(tag & 0xffffu) * 0.6180339);
+    var shade = 0.9 + 0.16 * fract(f32(tag & 0xffffu) * 0.6180339);
+    // graphics: under a passing cloud.
+    shade = shade * (1.0 - cloud_shade(world_from_local[3].xyz, sky, sun));
     out.color = vec4(v.color.rgb * shade, v.color.a);
 }
 @if(VERTEX_UVS_A)

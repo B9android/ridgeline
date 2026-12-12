@@ -15,12 +15,14 @@ Long-running work that is not ready for `main` (like the art styles comparison) 
 
 ## Test tiers
 
+**Read [`docs/TESTING.md`](docs/TESTING.md)**: which tier to run for which change, golden hashes (and re-blessing them), snapshots, parallel seeds, and profiling a slow run.
+
 The default suite must stay fast. Tests are in three tiers:
 
 | Command | What runs | Time (4 cores, release) |
 |---|---|---|
-| `cargo test-fast` | every test that finishes in seconds | about 45 s once built |
-| `cargo test-slow` | adds the slow tier: tests of about a minute each | about 2 min more |
+| `cargo test-fast` | every test that finishes in seconds, including the golden hashes | about 30 s once built |
+| `cargo test-slow` | adds the slow tier: tests of about a minute each | about 2 min in all |
 | `cargo test-long` | only the ignored long sim runs (10-day and 20-day campaigns, 150-duel balance, 60 km month) | up to hours |
 
 The aliases are in `.cargo/config.toml`. To run one long test: `cargo test --release -p rl_sim --test m7_custom -- --ignored a_ten_day`.

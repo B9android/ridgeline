@@ -7,6 +7,7 @@
 //! their raw bits so nothing is lost to decimal rounding.
 
 use crate::campaign::Building;
+use crate::politics::Reply;
 use crate::{Arm, Command, Directive, Formation, Intent, Side};
 use rl_core::{Fx, V2};
 use rl_rules::WorkKind;
@@ -128,6 +129,11 @@ pub fn encode(c: &Command) -> String {
         Command::ForcedMarch { bn, on } => format!("forced {bn} {}", on as u8),
         Command::IssueBread { bn } => format!("bread {bn}"),
         Command::CutFollowers { side: s, train } => format!("cutfollowers {} {train}", side(s)),
+        Command::Answer { side: s, task, reply } => match reply {
+            Reply::Accept => format!("answer {} {task} accept", side(s)),
+            Reply::Decline => format!("answer {} {task} decline", side(s)),
+            Reply::Instead { town } => format!("answer {} {task} instead {town}", side(s)),
+        },
     }
 }
 
@@ -243,6 +249,17 @@ pub fn decode(t: &[&str]) -> Result<Command, ParseError> {
         "forced" => Command::ForcedMarch { bn: k.n()?, on: k.n::<u8>()? != 0 },
         "bread" => Command::IssueBread { bn: k.n()? },
         "cutfollowers" => Command::CutFollowers { side: k.side()?, train: k.n()? },
+        "answer" => {
+            let side = k.side()?;
+            let task = k.n()?;
+            let reply = match k.word()? {
+                "accept" => Reply::Accept,
+                "decline" => Reply::Decline,
+                "instead" => Reply::Instead { town: k.n()? },
+                w => return Err(ParseError(format!("bad reply '{w}'"))),
+            };
+            Command::Answer { side, task, reply }
+        }
         c => return Err(ParseError(format!("unknown command '{c}'"))),
     })
 }
@@ -280,6 +297,9 @@ mod tests {
             Command::ForcedMarch { bn: 3, on: true },
             Command::IssueBread { bn: 5 },
             Command::CutFollowers { side: Side::Allied, train: 1 },
+            Command::Answer { side: Side::French, task: 3, reply: Reply::Accept },
+            Command::Answer { side: Side::French, task: 4, reply: Reply::Decline },
+            Command::Answer { side: Side::Allied, task: 5, reply: Reply::Instead { town: 7 } },
         ];
         let save = Save {
             scenario: "campaign".into(),
