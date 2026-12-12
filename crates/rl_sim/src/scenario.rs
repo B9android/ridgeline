@@ -911,6 +911,8 @@ pub fn campaign_corps(
     sim.enable_logistics(&officers);
     // M7: each side a nation of this world, dressed and officered by it.
     sim.dress(None);
+    // M14: governments, war aims and the patrons of the towns.
+    sim.enable_politics();
     sim
 }
 
@@ -951,6 +953,10 @@ fn by_name_inner(world: Arc<World>, name: &str, args: &[String]) -> Option<Sim> 
                 && let Some(c) = sim.campaign.as_mut()
             {
                 c.marshals.retain(|m| m.side != Side::French);
+                // M14: the director writes to the player's side.
+                if let Some(p) = c.politics.as_mut() {
+                    p.writes_to[Side::French.idx()] = true;
+                }
             }
             Some(sim)
         }
