@@ -361,7 +361,7 @@ fn build(
                                 15.0,
                                 INK,
                             ));
-                            button_with(r, &f.body, "Doctrine & drill (Y)", 15.0, PaperButton::default(), Node::default(), Act::Doctrine);
+                            button_with(r, &f.body, "School of War (Y)", 15.0, PaperButton::default(), Node::default(), Act::Doctrine);
                         });
                     // M10: the baggage trains and their camp followers.
                     let trains: Vec<(usize, &rl_sim::logistics::Train)> =
