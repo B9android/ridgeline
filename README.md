@@ -124,7 +124,7 @@ These are left for the milestones that own them.
 - **Quiet minutes move in steps of a minute:** at 1x speed in the game a column on a quiet day moves once a minute; at campaign speeds it is not seen.
 - **Trains don't take road space** or file through jams: they follow their corps by road at wagon pace without queuing. Cartridge calibres (mechanic 4) and headquarters on wheels (21) are not in yet.
 - **Buildings are cover and sight blockers, not places:** men do not garrison a house or a fort's interior, and a bridge is a road cell, not a narrow defile the sim treats specially.
-- **Path balance is from short runs:** in 8 seeds a pairing, fire won 66% against the field and shock 31%, outside the 40-60% target; the 50-seed run has not been done yet.
+- **The doctrine paths are out of balance:** in the 50-seed run (250 duels a path) fire wins 24% against the field, light 30%, horse 56%, shock 68% and guns 72%; the target is 40-60%. Balancing is planned for slice 3.
 - **Sound is a placeholder:** the M10 clips are synthesised in code and serve until the audio overhaul planned for M17 (recorded or designed musketry, guns, drums, bugles, horses and crowds, mixed by distance, terrain and weather, with music).
 - **Weather is the same everywhere on the island** at a given moment; it does not move in fronts.
 - **Smoke is drawn as faceted cloud banks,** one per dense cell, not a volumetric field; it reads well from 100 m up but looks blobby close in.
