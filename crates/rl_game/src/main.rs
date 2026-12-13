@@ -152,7 +152,7 @@ pub struct Launch {
     pub no_hud: bool,
     /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
     pub overlay: Option<String>,
-    /// Show this first-time hint (`--hint start|march|courier|enemy|fire|campaign`), for screenshots.
+    /// Show this first-time hint (`--hint start|march|courier|enemy|general|fire|campaign`), for screenshots.
     pub hint: Option<String>,
     /// slice 1: play in this command mode (`--command general|staff|all`);
     /// screenshots otherwise show the whole field.
