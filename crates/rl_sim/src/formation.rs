@@ -70,6 +70,26 @@ impl SlotParams {
         self.company_width() * fxi(n) + self.co_gap * fxi(n - 1)
     }
 
+    /// Half the width and half the depth of the ground the formation covers,
+    /// metres, measured from the battalion centre (a little generous: every
+    /// slot lies inside it).
+    pub fn half_extent(&self, f: Formation) -> (Fx, Fx) {
+        let deep = self.rank_d * fxi(self.ranks as i64);
+        match f {
+            Formation::Line => (self.line_frontage() / fxi(2), deep),
+            Formation::Column => {
+                let divs = self.companies.div_ceil(2) as i64;
+                (self.company_width(), (deep + fxi(4)) * fxi(divs) / fxi(2) + self.rank_d)
+            }
+            Formation::Square => {
+                let per_face = (self.companies * self.per_company).div_ceil(4);
+                let side = fxi(per_face.div_ceil(self.ranks) as i64) * self.file_w;
+                let h = side / fxi(2) + deep;
+                (h, h)
+            }
+        }
+    }
+
     /// Whether the man in slot `s` can level his musket: the front two ranks of
     /// a line, of the leading division of a column, or of each square face.
     /// Everything else is masked by the men in front.

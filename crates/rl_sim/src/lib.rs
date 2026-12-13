@@ -33,6 +33,7 @@ pub mod smoke;
 pub mod trial;
 pub mod training;
 pub mod pathing;
+pub(crate) mod crowd;
 pub mod weather;
 pub mod will;
 pub mod operational;
@@ -220,6 +221,9 @@ pub struct Battalion {
     pub path: Vec<V2>,
     /// The destination `path` was planned for.
     pub path_for: Option<V2>,
+    /// Ticks this unit has spent working its way round friends without a
+    /// clear road; past a minute it presses on through them.
+    pub jam: u32,
 }
 
 /// A field work: placed as a blueprint, built by labour.
@@ -632,6 +636,7 @@ impl Sim {
             closed: men,
             path: Vec::new(),
             path_for: None,
+            jam: 0,
         });
         id
     }
@@ -957,6 +962,8 @@ impl Sim {
         let (dtk, k) = (self.dtk(), self.op_k);
         // M9: forced marches, bare feet and gun teams set the pace.
         let march_k: Vec<Fx> = if self.logistics.enabled { (0..self.bns.len()).map(|i| self.march_k(i)).collect() } else { Vec::new() };
+        // Where every formed unit stands, so friends give way to each other.
+        let feet = crowd::feet(&self.bns);
         for b in &mut self.bns {
             if b.changing.is_some() {
                 continue;
@@ -1017,7 +1024,32 @@ impl Sim {
             let grade = (world.height_at(ahead) - world.height_at(b.pos)) / fxi(8);
             let slope_k = (ONE - grade.max(ZERO) * fxi(3) - grade.min(ZERO).abs()).max(fx(3, 10));
             let lk = march_k.get(b.id as usize).copied().unwrap_or(ONE);
-            let next = b.pos.approach(dest, base * going * slope_k * dtk * lk);
+            let step = base * going * slope_k * dtk * lk;
+            let mut next = b.pos.approach(dest, step);
+            // Friends in the way: the oblique step round them, or a halt.
+            if crowd::gives_way(b) {
+                let (w, d) = b.slots.half_extent(b.formation);
+                let wet = |p: V2| !b.aggregated && b.road.is_none() && pathing::deep_water(&world, p);
+                let way = crowd::give_way(&feet, b.id as usize, b.side, b.pos, b.facing, w, d, dest, wet);
+                b.jam = if way == crowd::Way::Ahead { 0 } else { b.jam + 1 };
+                match way {
+                    // Jammed a minute: press on through (a passage of lines).
+                    _ if b.jam > crowd::JAM_TICKS => {}
+                    crowd::Way::Ahead => {}
+                    crowd::Way::Step(dir) => next = b.pos + dir.scale(step),
+                    crowd::Way::Hold => continue,
+                    crowd::Way::Halt => {
+                        b.dest = None;
+                        b.path.clear();
+                        b.jam = 0;
+                        if let Some(f) = b.arrive.take() {
+                            b.facing = f;
+                            arrived.push(b.id);
+                        }
+                        continue;
+                    }
+                }
+            }
             // Never march from dry ground into deep water (aggregates and
             // road columns are abstract: the march module moves them).
             if !b.aggregated && b.road.is_none() && pathing::deep_water(&world, next) && !pathing::deep_water(&world, b.pos) {
@@ -1202,6 +1234,7 @@ impl Sim {
             for &w in &b.path {
                 h.v2(w);
             }
+            h.u64(b.jam as u64);
         }
         for o in &self.officers {
             h.v2(o.pos);
