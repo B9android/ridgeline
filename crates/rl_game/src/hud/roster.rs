@@ -299,7 +299,13 @@ fn hq(sim: &Sim) -> String {
             Some(rl_sim::Intent::Hold { .. }) => "to hold",
             None => "awaiting your orders",
         };
-        out += &format!("{}: {intent}\n", o.name);
+        let state = match o.hurt {
+            rl_sim::Hurt::Fit if o.post.is_some() => ", at his post (X: rejoin the men)",
+            rl_sim::Hurt::Fit => "",
+            rl_sim::Hurt::Wounded => ", WOUNDED: his staff carries on, slowly",
+            rl_sim::Hurt::Fallen => ", FALLEN: his staff carries on without him",
+        };
+        out += &format!("{}: {intent}{state}\n", o.name);
     }
     let riding = sim.couriers.iter().filter(|c| c.side == PLAYER).count();
     out += &format!("Couriers: {riding} riding, {} delivered, {} taken", sim.delivered, sim.captured);

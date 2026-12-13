@@ -155,6 +155,7 @@ fn an_order_of_battle_fights_saves_and_replays_with_scrubbing() {
     sim.apply(Command::SetFormation { bn: 0, formation: Formation::Column }).unwrap();
     run(&mut sim, 240);
     let save = Save {
+        sim: rl_sim::save::SIM_VERSION,
         scenario: "oob".into(),
         args: vec![o.to_arg()],
         world_seed: 1809,

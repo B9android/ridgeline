@@ -165,6 +165,6 @@ Reproduce with `rl_cli paths` (M6), `rl_cli campaign`, `rl_cli duel --assault`, 
 
 M0 to M10 are done and M11 is built (its 50-seed balance run is still to do). From here the work goes depth first: one battle finished end to end, then three campaign days, then one whole campaign, before anything widens. The slices, the "finished" bar and the rules for adding features are in [`ROADMAP.md`](ROADMAP.md). Exit tests for the numbered milestones stay in `REDESIGN.md`; what each milestone added is in [`CHANGELOG.md`](CHANGELOG.md).
 
-## Open question
+## Command modes
 
-Command model. Both modes are in the build: by default orders go through your general's intent and couriers, and holding Shift gives the "General's eye" (orders arrive at once). The recommendation is that couriers and belief are the game and the General's eye becomes a difficulty setting, because friction is the theme; this waits on the owner's decision and is the first thing slice 1 settles.
+Settings, Command: **As the general** (the default) shows the enemy only where the general can see it or where it is close to our own men, and everything else as headquarters' reports (rings on the ground, the survey map, "reported" numbers in the top bar); orders ride or are spoken. **With the staff** shows what any of our battalions sees now, and **All-seeing** the whole field; both let Shift send orders at once (the general's eye). The view is client state (`rl_game/src/fog.rs`) using the sim's own sight rule (`Sim::sees`), so it changes no hash.

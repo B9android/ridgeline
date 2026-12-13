@@ -146,12 +146,14 @@ pub struct Tip(pub String);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lore(pub &'static str);
 
-/// The live unit under a point on the field, if any (nearest wins).
-pub fn unit_at(sim: &rl_sim::Sim, x: f32, y: f32) -> Option<&rl_sim::Battalion> {
+/// The live unit under a point on the field that the player is shown, if
+/// any (nearest wins).
+pub fn unit_at(s: &crate::sim_bridge::SimRes, x: f32, y: f32) -> Option<&rl_sim::Battalion> {
     let p = Vec2::new(x, y);
-    sim.bns
+    s.sim
+        .bns
         .iter()
-        .filter(|b| b.alive > 0)
+        .filter(|b| b.alive > 0 && s.shown(b.id))
         .map(|b| {
             let reach = (b.slots.line_frontage().to_num::<f32>() / 2.0).max(30.0);
             (b, Vec2::from(b.pos.to_f32()).distance(p), reach)

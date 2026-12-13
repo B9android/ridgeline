@@ -140,6 +140,17 @@ pub fn reasons(sim: &Sim, us: Side) -> Vec<Reason> {
         say(30, false, "musket", format!("Their skirmishers struck {} of ours from beyond musket range.", tl.screen_hits[t]));
     }
 
+    // Slice 1: the generals, where they stood and what it cost them.
+    for o in sim.officers.iter() {
+        let ours = o.side == us;
+        let who = if ours { format!("Our general, {},", o.name) } else { format!("Their general, {},", o.name) };
+        match o.hurt {
+            rl_sim::Hurt::Fallen => say(70, !ours, "general", format!("{who} fell, and his staff fought the rest of the day without him.")),
+            rl_sim::Hurt::Wounded => say(45, !ours, "general", format!("{who} was wounded, and his orders came slowly after.")),
+            rl_sim::Hurt::Fit => {}
+        }
+    }
+
     // Supply, on campaign.
     if sim.campaign.is_some() {
         let hungry = sim.bns.iter().filter(|b| b.side == us && b.alive > 0 && !b.supplied).count();

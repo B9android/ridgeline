@@ -91,6 +91,13 @@ fn order_buttons() -> Vec<(&'static str, &'static str, Action, &'static str, &'s
             ANY,
         ),
         ("B", "Works", Action::Key(KeyCode::KeyB), "Lay out field works your doctrines allow; B again for the next, Esc to stop (B)", ANY),
+        (
+            "Z",
+            "Ride",
+            pick(Some(KeyCode::KeyZ), "Click where the general should ride and stand"),
+            "The general rides to the point and stays; men within 300 m take heart. X brings him back (Z)",
+            ANY,
+        ),
         ("Tab", "All", Action::Key(KeyCode::Tab), "Select the whole army (Tab)", ANY),
     ]
 }
@@ -109,6 +116,7 @@ fn order_lore(name: &str) -> &'static str {
         "Guns" => "gunsmove",
         "By road" => "road",
         "Works" => "works",
+        "Ride" => "general",
         _ => "all",
     }
 }

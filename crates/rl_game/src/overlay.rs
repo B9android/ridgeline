@@ -153,7 +153,7 @@ const COVER: [u8; 3] = [30, 84, 40];
 const HIDDEN: [u8; 3] = [22, 26, 40];
 const ENEMY: [u8; 3] = [200, 36, 28];
 const OURS: [u8; 3] = [44, 76, 176];
-const THEIRS: [u8; 3] = [190, 40, 30];
+pub(crate) const THEIRS: [u8; 3] = [190, 40, 30];
 const KILLING: [u8; 3] = [140, 30, 120];
 const INKED: [u8; 3] = [40, 28, 18];
 const EARSHOT: [u8; 3] = [210, 160, 50];
@@ -651,7 +651,7 @@ pub fn srgb(c: [u8; 3]) -> Color {
 }
 
 /// A ring or arc on the ground, following its rise and fall.
-fn ground_arc(gizmos: &mut Gizmos, world: &World, origin: &Origin, at: Vec2, r: f32, dir: Option<Vec2>, color: Color) {
+pub(crate) fn ground_arc(gizmos: &mut Gizmos, world: &World, origin: &Origin, at: Vec2, r: f32, dir: Option<Vec2>, color: Color) {
     let (a0, a1) = match dir {
         Some(d) => {
             let a = d.y.atan2(d.x);
@@ -726,7 +726,7 @@ fn unit_marks(
     // The enemy under the cursor: its fire.
     if hp.targeting.is_none()
         && let Some(c) = cursor
-        && let Some(b) = crate::hud::unit_at(sim, c.x, c.y).filter(|b| b.side != PLAYER)
+        && let Some(b) = crate::hud::unit_at(&s, c.x, c.y).filter(|b| b.side != PLAYER)
     {
         arc(&mut gizmos, b, red);
     }

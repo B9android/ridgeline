@@ -237,9 +237,10 @@ fn ground(sim: &Sim, p: Vec2, shown: Option<Kind>, expanded: bool) -> Option<Tip
 
 /// What the field shows under the cursor, and an id for it (so resting on
 /// the same thing can open the tip out).
-fn field_tip(sim: &Sim, x: f32, y: f32, shown: Option<Kind>, expanded: bool) -> Option<(u64, TipText)> {
+fn field_tip(s: &SimRes, x: f32, y: f32, shown: Option<Kind>, expanded: bool) -> Option<(u64, TipText)> {
+    let sim = &s.sim;
     let p = Vec2::new(x, y);
-    if let Some(b) = unit_at(sim, x, y) {
+    if let Some(b) = unit_at(s, x, y) {
         let t = if b.side == PLAYER { ours(sim, b, expanded) } else { theirs(sim, b, expanded) };
         return Some((b.id as u64, t));
     }
@@ -323,10 +324,10 @@ fn update(
     } else {
         let at = cursor_ground(&windows, &cams, &s.sim.world, &origin);
         let shown = ov.shown();
-        match at.and_then(|(x, y)| field_tip(&s.sim, x, y, shown, false)) {
+        match at.and_then(|(x, y)| field_tip(&s, x, y, shown, false)) {
             Some((id, t)) => {
                 let r = rested(&mut rest, id);
-                if r >= EXPAND { at.and_then(|(x, y)| field_tip(&s.sim, x, y, shown, true)).map(|(_, t)| t) } else { Some(t) }
+                if r >= EXPAND { at.and_then(|(x, y)| field_tip(&s, x, y, shown, true)).map(|(_, t)| t) } else { Some(t) }
             }
             None => {
                 rest.0 = None;

@@ -232,7 +232,7 @@ fn sync_blocks(
     for (blk, mut tr, mut vis, mut mat) in &mut blocks {
         let b = &sim.bns[blk.0 as usize];
         // Close in, men are drawn as figures; aggregates are blocks at every zoom.
-        let shown = b.alive > 0 && (!figures || b.aggregated);
+        let shown = b.alive > 0 && (!figures || b.aggregated) && s.shown(b.id);
         vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
         if !shown {
             continue;

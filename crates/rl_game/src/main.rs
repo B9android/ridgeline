@@ -9,7 +9,7 @@
 //! (or all foot) | 1/2/3 line/column/square | V fire at will, by volley, by rank |
 //! B cycle blueprints, left-click place (nearest French battalion digs it) |
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
-//! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
+//! K cavalry charge | G guns forward | H halt | Z the general rides to the cursor, X back to his men | Shift: orders at once (easier command modes) |
 //! Space pause | +/- time compression | T tilt-shift on/off.
 //! Art styles (optional shaders, low poly by default): Esc, Art style.
 //! Training ground (`--scenario training --drill range`): one drill on its
@@ -23,6 +23,8 @@
 //! `--screenshot out.png [--frames N]` renders N battle frames, saves, exits.
 //! `--weather rain` (clear, cloudy, overcast, rain, storm, snow, fog, or
 //! changing) sets the sky; `--look x,y` centres the view on a world point.
+//! `--command general|staff|all` plays in that command mode (what the player
+//! sees of the enemy, and whether Shift sends orders at once).
 
 // Bevy systems take their dependencies as parameters; long lists are normal.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -37,6 +39,8 @@ mod command_ui;
 mod effects;
 mod fire;
 mod hud;
+mod fog;
+mod general;
 mod input;
 mod landmarks;
 mod life;
@@ -148,8 +152,11 @@ pub struct Launch {
     pub no_hud: bool,
     /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
     pub overlay: Option<String>,
-    /// Show this first-time hint (`--hint start|march|courier|enemy|fire|campaign`), for screenshots.
+    /// Show this first-time hint (`--hint start|march|courier|enemy|general|fire|campaign`), for screenshots.
     pub hint: Option<String>,
+    /// slice 1: play in this command mode (`--command general|staff|all`);
+    /// screenshots otherwise show the whole field.
+    pub command: Option<hud::settings::CommandMode>,
 }
 
 impl Launch {
@@ -211,6 +218,10 @@ impl Launch {
             no_hud: args.iter().any(|a| a == "--no-hud"),
             overlay: get("--overlay"),
             hint: get("--hint"),
+            command: get("--command").map(|c| {
+                let i = hud::settings::COMMANDS.iter().position(|m| m.1 == c).expect("--command: general, staff or all");
+                hud::settings::CommandMode::ALL[i]
+            }),
         }
     }
 }
@@ -271,7 +282,8 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(art_style::ArtStylePlugin)
             .add_plugins(overlay::OverlayPlugin)
             .add_plugins(version::VersionPlugin)
-            .add_plugins(training::TrainingPlugin);
+            .add_plugins(training::TrainingPlugin)
+            .add_plugins((fog::FogPlugin, general::GeneralPlugin));
     }
 }
 

@@ -118,7 +118,7 @@ pub fn live(key: &str, sim: &Sim, side: Side) -> Option<String> {
         "train" => format!("A train feeds units within {:.1} km of it.", logistics::TRAIN_FEED_M as f32 / 1000.0),
         "hold" | "town" => format!("A town changes hands when a side's formed troops stand within {} m of it and the other's do not.", campaign::HOLD_M),
         "works" => format!("Works can be laid out within {:.1} km of our troops.", rl_sim::WORK_REACH_M as f32 / 1000.0),
-        "dispatch" => format!("Within {} m an order is given by word of mouth.", dispatch::EARSHOT_M),
+        "dispatch" => format!("Within {} m of headquarters an aide carries an order over in person.", dispatch::IN_PERSON_M),
         _ => return None,
     })
 }
@@ -186,7 +186,7 @@ pub static ENTRIES: &[Entry] = &[
         Orders,
         "March",
         "Right-click the ground: the selection marches there.",
-        "The order goes by courier unless the unit is in earshot of the general (hold Shift for the general's eye: orders arrive at once). Units march in the formation they are in.",
+        "The order goes by courier unless the unit is in earshot of the general (in the easier command modes, chosen in Settings, hold Shift for the general's eye: orders arrive at once). Units march in the formation they are in.",
         "An order could take a quarter of an hour to reach a battalion across the field, and the situation had often changed when it arrived."
     ),
     e!(
@@ -196,6 +196,14 @@ pub static ENTRIES: &[Entry] = &[
         "The general attacks the point you click.",
         "You give the general an intent rather than each unit an order. He sends his battalions forward, forms them for the assault and commits reserves as he sees fit.",
         "Commanders-in-chief rarely handled battalions. They told a corps or division commander what to achieve, and trusted him with how."
+    ),
+    e!(
+        "general",
+        Orders,
+        "The General",
+        "Your general rides where you send him (Z) and back to his men (X).",
+        "Men within 300 m of their general take fire better and rally sooner, even running men with the enemy close. Within 250 m of the enemy he can be hit: wounded, his staff works at half pace; fallen, slower still, and his presence is gone.",
+        "Ney had five horses shot under him at Waterloo; Lannes fell at Aspern. A marshal's place was where the men could see him, and it cost them."
     ),
     e!(
         "holdline",

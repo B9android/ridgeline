@@ -39,7 +39,7 @@ pub mod logistics;
 pub mod prof;
 pub mod testkit;
 pub use combat::Morale;
-pub use command::{Contact, Courier, Directive, Intent, Officer};
+pub use command::{Contact, Courier, Directive, Hurt, Intent, Officer};
 pub use formation::{Formation, SlotParams};
 pub use drill::{Drill, FireControl, FireMode};
 
@@ -283,6 +283,9 @@ pub enum Command {
     SetFire { bn: u32, mode: FireMode },
     /// M14: answer a demand from the government or a patron's mission.
     Answer { side: Side, task: u32, reply: politics::Reply },
+    /// Slice 1: an officer rides to a post (`Some`) and stays there, or
+    /// goes back to riding behind his command (`None`).
+    Ride { officer: u32, to: Option<V2> },
     /// The training ground's practice tools: spawn units, set the hour or
     /// the sky, refill or remove a unit. Only on the training ground.
     Practice(training::Practice),
@@ -644,7 +647,7 @@ impl Sim {
             | Command::RoadMarch { bn: b, .. }
             | Command::Charge { bn: b, .. }
             | Command::Dig { bn: b, .. } => bn(b),
-            Command::SetIntent { officer, .. } => self.officers.get(officer as usize).map(|o| o.side),
+            Command::SetIntent { officer, .. } | Command::Ride { officer, .. } => self.officers.get(officer as usize).map(|o| o.side),
             Command::PlaceWork { side, .. }
             | Command::Send { side, .. }
             | Command::Build { side, .. }
@@ -707,7 +710,7 @@ impl Sim {
                 };
                 self.check(inner)
             }
-            Command::SetIntent { officer, .. } => {
+            Command::SetIntent { officer, .. } | Command::Ride { officer, .. } => {
                 if (officer as usize) < self.officers.len() { Ok(()) } else { Err(Rejection::NoSuchOfficer) }
             }
             Command::Dig { bn, work } => {
@@ -773,6 +776,7 @@ impl Sim {
                 self.dispatch(side, from, bn, directive);
             }
             Command::SetIntent { officer, intent } => self.set_intent(officer, intent),
+            Command::Ride { officer, to } => self.officers[officer as usize].post = to,
             Command::Charge { bn, target } => {
                 let approach = self.weakest_face(target as usize, self.bns[bn as usize].pos);
                 let b = &mut self.bns[bn as usize];
@@ -1146,6 +1150,10 @@ impl Sim {
         for o in &self.officers {
             h.v2(o.pos);
             h.u64(o.next_think);
+            h.u64(o.hurt as u64);
+            if let Some(p) = o.post {
+                h.v2(p);
+            }
         }
         for c in &self.couriers {
             h.v2(c.pos);

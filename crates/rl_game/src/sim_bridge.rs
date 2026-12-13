@@ -54,11 +54,21 @@ pub struct SimRes {
     /// Sim seconds actually run per real second, smoothed: the speed the
     /// game keeps up, which a big battle can hold below `speed`.
     pub effective: f32,
+    /// What the player is shown, per battalion (see `crate::fog`). Empty
+    /// shows everything.
+    pub fog: Vec<bool>,
+    /// Shift sends orders at once (the general's eye): off when playing as
+    /// the general.
+    pub generals_eye: bool,
 }
 
 impl SimRes {
+    /// The player is shown battalion `bn` (their own always).
+    pub fn shown(&self, bn: u32) -> bool {
+        self.fog.get(bn as usize).copied().unwrap_or(true)
+    }
     pub fn new(sim: Sim) -> SimRes {
-        SimRes { prev: sim.soldiers.pos.clone(), sim, accum: 0.0, speed: 1.0, paused: false, last_rejection: None, effective: 1.0 }
+        SimRes { prev: sim.soldiers.pos.clone(), sim, accum: 0.0, speed: 1.0, paused: false, last_rejection: None, effective: 1.0, fog: Vec::new(), generals_eye: true }
     }
     /// Fraction of the way from the previous tick to the current one.
     pub fn alpha(&self) -> f32 {
@@ -84,6 +94,7 @@ pub struct ScenarioId {
 pub fn save_game(s: &SimRes, id: &ScenarioId, path: &str) -> std::io::Result<()> {
     let sim = &s.sim;
     let save = rl_sim::save::Save {
+        sim: rl_sim::save::SIM_VERSION,
         scenario: id.name.clone(),
         args: id.args.clone(),
         world_seed: sim.world.params.seed,
@@ -109,6 +120,9 @@ fn start_loading(mut commands: Commands, launch: Res<Launch>) {
     let task = AsyncComputeTaskPool::get().spawn(async move {
         if let Some(path) = &launch.replay {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
+            if let Some(why) = save.refusal() {
+                panic!("{path}: {why}");
+            }
             let world = std::sync::Arc::new(save.world());
             let replay = rl_sim::replay::Replay::new(world, &save, 5 * 60).expect("the save's scenario");
             return (replay.sim.clone(), Some(replay));
@@ -164,6 +178,9 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
     {
         if let Some(path) = &launch.load {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
+            if let Some(why) = save.refusal() {
+                panic!("{path}: {why}");
+            }
             let world = std::sync::Arc::new(save.world());
             let sim = scenario::load(world, &save).expect("the save's scenario");
             if sim.hash() != save.hash {

@@ -189,6 +189,7 @@ fn practice_tools_work_save_and_are_refused_outside_training() {
     training::run_until(&mut sim, 5, |_| false);
     // Saved and loaded, the log rebuilds the same state.
     let save = rl_sim::save::Save {
+        sim: rl_sim::save::SIM_VERSION,
         scenario: "training".into(),
         args: vec!["parade".into()],
         world_seed: 1,

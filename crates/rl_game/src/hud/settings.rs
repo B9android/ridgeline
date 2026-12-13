@@ -1,5 +1,6 @@
-//! Settings: the window (a size, or the full screen) and the size of the
-//! interface, kept between runs in `settings.txt` beside the saves folder.
+//! Settings: the window (a size, or the full screen), the size of the
+//! interface and how much the player sees (the command mode), kept
+//! between runs in `settings.txt` beside the saves folder.
 //!
 //! The interface scales with the window: it is laid out for 1600 by 900,
 //! and [`UiScale`] grows or shrinks it to fit whatever the window is
@@ -36,17 +37,50 @@ pub const WINDOWS: [(&str, Option<(u32, u32)>); 5] = [
 /// Interface sizes, as a share of what fits the window.
 pub const SIZES: [(&str, f32); 4] = [("Smaller", 0.85), ("Fitted", 1.0), ("Larger", 1.15), ("Largest", 1.3)];
 
+/// How much the player sees and how fast orders go: (label, word kept in
+/// the settings file, what it means). The first is the game as meant.
+pub const COMMANDS: [(&str, &str, &str); 3] = [
+    (
+        "As the general",
+        "general",
+        "You see the enemy your general can see, and those close to your own men; the rest only as your officers last reported them. Orders ride.",
+    ),
+    ("With the staff", "staff", "You see every enemy your army can see now. Hold Shift for the general's eye: orders arrive at once."),
+    ("All-seeing", "all", "You see the whole field, and Shift gives the general's eye. For learning the ground and watching."),
+];
+
+/// What the player sees and how orders go; see [`COMMANDS`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandMode {
+    #[default]
+    General,
+    Staff,
+    AllSeeing,
+}
+
+impl CommandMode {
+    pub const ALL: [CommandMode; 3] = [CommandMode::General, CommandMode::Staff, CommandMode::AllSeeing];
+    pub fn index(self) -> usize {
+        self as usize
+    }
+    /// The general's eye (Shift: orders at once) is allowed.
+    pub fn instant_orders(self) -> bool {
+        self != CommandMode::General
+    }
+}
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// Index into [`WINDOWS`].
     pub window: usize,
     /// Index into [`SIZES`].
     pub size: usize,
+    pub command: CommandMode,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { window: 1, size: 1 }
+        Settings { window: 1, size: 1, command: CommandMode::General }
     }
 }
 
@@ -56,7 +90,7 @@ impl Settings {
             Some((x, y)) => format!("{x}x{y}"),
             None => "fullscreen".into(),
         };
-        format!("window {w}\ninterface {}\n", (SIZES[self.size].1 * 100.0).round() as u32)
+        format!("window {w}\ninterface {}\ncommand {}\n", (SIZES[self.size].1 * 100.0).round() as u32, COMMANDS[self.command.index()].1)
     }
 
     /// Read settings; anything unknown keeps its default.
@@ -74,6 +108,11 @@ impl Settings {
                 (Some("interface"), Some(v)) => {
                     if let Some(i) = SIZES.iter().position(|(_, f)| ((f * 100.0).round() as u32).to_string() == v) {
                         s.size = i;
+                    }
+                }
+                (Some("command"), Some(v)) => {
+                    if let Some(i) = COMMANDS.iter().position(|c| c.1 == v) {
+                        s.command = CommandMode::ALL[i];
                     }
                 }
                 _ => {}
@@ -159,6 +198,7 @@ struct Root;
 enum Act {
     Window(usize),
     Size(usize),
+    Command(usize),
     TiltShift(bool),
     Close,
 }
@@ -231,6 +271,9 @@ fn sheet(
                         ),
                         Node { margin: UiRect::top(px(4)), ..default() },
                     ));
+                    heading(p, &f.title, "Command", 17.0);
+                    choices(p, &f.body, &COMMANDS.map(|c| c.0), settings.command.index(), 15.0, Act::Command);
+                    p.spawn((label(&f.body, COMMANDS[settings.command.index()].2, 14.0, INK_SOFT), Node { margin: UiRect::top(px(4)), ..default() }));
                     if let Some(dof) = dof {
                         heading(p, &f.title, "The miniature", 17.0);
                         choices(p, &f.body, &["Tilt-shift focus", "All in focus"], if dof { 0 } else { 1 }, 15.0, |i| Act::TiltShift(i == 0));
@@ -251,6 +294,7 @@ fn on_click(
     match act {
         Act::Window(i) => settings.window = i,
         Act::Size(i) => settings.size = i,
+        Act::Command(i) => settings.command = CommandMode::ALL[i],
         Act::TiltShift(on) => {
             if let Some(mut r) = rig {
                 r.dof = on;
@@ -278,10 +322,14 @@ mod tests {
     fn settings_survive_a_round_trip() {
         for window in 0..WINDOWS.len() {
             for size in 0..SIZES.len() {
-                let s = Settings { window, size };
-                assert_eq!(Settings::from_text(&s.to_text()), s);
+                for command in CommandMode::ALL {
+                    let s = Settings { window, size, command };
+                    assert_eq!(Settings::from_text(&s.to_text()), s);
+                }
             }
         }
         assert_eq!(Settings::from_text("nonsense\nwindow 1x1"), Settings::default());
+        // Settings files from before the command choice play as the general.
+        assert_eq!(Settings::from_text("window 1600x900\ninterface 100\n").command, CommandMode::General);
     }
 }

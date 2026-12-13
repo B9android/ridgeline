@@ -86,8 +86,14 @@ pub const HINTS: &[Hint] = &[
     Hint {
         id: "enemy",
         due: |d| d.enemy_seen(),
-        text: "The enemy is reported. Red blocks are where he was last seen, not where he is now. The Fire staff map shows how far each side's muskets and guns reach.",
+        text: "The enemy is reported. You see him yourself only where your general can, or close to your own men; elsewhere red rings mark where he was last reported, not where he is now.",
         lore: "belief",
+    },
+    Hint {
+        id: "general",
+        due: |d| d.on_field_s > 90.0,
+        text: "The gilt ring is your general's presence: men inside it take fire better and rally sooner. Z sends him where he is needed, X brings him back. Near the enemy he can be hit.",
+        lore: "general",
     },
     Hint {
         id: "fire",

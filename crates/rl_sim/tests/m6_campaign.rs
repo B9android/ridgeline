@@ -162,6 +162,7 @@ fn a_saved_campaign_loads_to_the_same_state() {
         sim.step();
     }
     let save = Save {
+        sim: rl_sim::save::SIM_VERSION,
         scenario: "campaign".into(),
         args,
         world_seed: w.params.seed,

@@ -53,7 +53,31 @@ pub struct Officer {
     pub sent: Vec<Option<Directive>>,
     /// Works he has placed for each unit.
     pub works: Vec<Vec<u32>>,
+    /// Slice 1: where he has been sent to stand ([`crate::Command::Ride`]);
+    /// `None`: he rides behind the centre of his command.
+    pub post: Option<V2>,
+    /// Whether he has been hit. A hurt officer's staff carries on, slower,
+    /// and his presence no longer steadies the men.
+    pub hurt: Hurt,
 }
+
+/// An officer's state after the enemy's fire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hurt {
+    #[default]
+    Fit = 0,
+    Wounded = 1,
+    Fallen = 2,
+}
+
+/// Slice 1: battalions within this distance of a fit officer of their side
+/// feel his presence: they take fire a little better and rally sooner.
+pub const PRESENCE_M: i64 = 300;
+/// An officer this close to formed enemy troops is under fire.
+pub const DANGER_M: i64 = 250;
+/// Chance per second, per mille, that an officer under fire is hit.
+pub const HIT_PER_S_PM: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Courier {
@@ -117,6 +141,8 @@ impl Sim {
             next_think: 0,
             sent: vec![None; n],
             works: vec![Vec::new(); n],
+            post: None,
+            hurt: Hurt::Fit,
         });
         id
     }
@@ -184,12 +210,9 @@ impl Sim {
         self.couriers = keep;
     }
 
-    /// Every few seconds, each unit reports the enemy it can see. A report
-    /// reaches headquarters after a rider's journey.
-    pub(crate) fn report_step(&mut self) {
-        if !self.tick.is_multiple_of((REPORT_S * TICKS_PER_SEC) as u64) {
-            return;
-        }
+    /// How far formed bodies are seen now: daylight or night, shortened by
+    /// rain, snow and fog.
+    pub fn sight_range(&self) -> Fx {
         let night = {
             // Hour of the day (the clock runs on past midnight on campaign).
             let h = self.time_of_day_s() / 3600 % 24;
@@ -197,7 +220,30 @@ impl Sim {
         };
         let sight = if night { fxi(250) } else { fxi(SIGHT_M) };
         // terrain: rain, snow and fog shorten it.
-        let sight = sight * self.weather.visibility();
+        sight * self.weather.visibility()
+    }
+
+    /// Whether a watcher at `w` sees battalion `e`, with sight `sight`
+    /// (from [`Sim::sight_range`]). The one rule for both sides' reports and
+    /// for what the player is shown.
+    pub fn sees(&self, w: V2, e: &crate::Battalion, sight: Fx) -> bool {
+        // M9: most pairs are far apart; skip the smoke and the ground.
+        if !w.within(e.pos, sight * fx(115, 100)) {
+            return false;
+        }
+        let d = w.dist(e.pos);
+        // Smoke on the line of sight hides men; a body this big is seen at range.
+        // M7: a coat that stands out against the ground is seen further.
+        d < sight * self.custom.conspicuity(e.id) * (ONE - self.smoke.obscuration(w, e.pos) * fx(8, 10)) && self.line_of_sight(w, e.pos)
+    }
+
+    /// Every few seconds, each unit reports the enemy it can see. A report
+    /// reaches headquarters after a rider's journey.
+    pub(crate) fn report_step(&mut self) {
+        if !self.tick.is_multiple_of((REPORT_S * TICKS_PER_SEC) as u64) {
+            return;
+        }
+        let sight = self.sight_range();
         let mut new = Vec::new();
         for side in Side::BOTH {
             let hq = self.hq_pos(side);
@@ -210,19 +256,7 @@ impl Sim {
                     .filter(|b| b.side == side && b.alive > 0)
                     .map(|b| b.pos)
                     .chain(self.officers.iter().filter(|o| o.side == side).map(|o| o.pos));
-                let seen_from = watchers
-                    .filter(|&w| {
-                        // M9: most pairs are far apart; skip the smoke and the ground.
-                        if !w.within(e.pos, sight * fx(115, 100)) {
-                            return false;
-                        }
-                        let d = w.dist(e.pos);
-                        // Smoke on the line of sight hides men; a body this big is seen at range.
-                        // M7: a coat that stands out against the ground is seen further.
-                        d < sight * self.custom.conspicuity(e.id) * (ONE - self.smoke.obscuration(w, e.pos) * fx(8, 10))
-                            && self.line_of_sight(w, e.pos)
-                    })
-                    .min_by_key(|w| w.dist(hq));
+                let seen_from = watchers.filter(|&w| self.sees(w, e, sight)).min_by_key(|w| w.dist(hq));
                 let Some(w) = seen_from else { continue };
                 let delay = (w.dist(hq) / speed).to_num::<i64>() * TICKS_PER_SEC;
                 let strength = (e.alive + 25) / 50 * 50;
@@ -283,7 +317,11 @@ impl Sim {
             // Ride 60 m behind the centre of the units still standing.
             let off = &self.officers[o];
             let live: Vec<&crate::Battalion> = off.units.iter().map(|&u| &self.bns[u as usize]).filter(|b| b.alive > 0).collect();
-            if !live.is_empty() {
+            if let Some(post) = off.post {
+                // Sent to a post: he rides there and stays.
+                let speed = self.rules(off.side).courier_speed;
+                self.officers[o].pos = self.officers[o].pos.approach(post, speed * self.dtk());
+            } else if !live.is_empty() {
                 let n = fxi(live.len() as i64);
                 let c = live.iter().fold(V2::ZERO, |a, b| a + b.pos.scale(ONE / n));
                 let f = live.iter().fold(V2::ZERO, |a, b| a + b.facing).norm();
@@ -291,11 +329,45 @@ impl Sim {
                 let speed = self.rules(off.side).courier_speed;
                 self.officers[o].pos = self.officers[o].pos.approach(spot, speed * self.dtk());
             }
+            if self.tick.is_multiple_of(TICKS_PER_SEC as u64) {
+                self.officer_risk(o);
+            }
             if self.tick >= self.officers[o].next_think {
                 self.officers[o].next_think = self.tick + (THINK_S * TICKS_PER_SEC) as u64;
                 self.think(o);
             }
         }
+    }
+
+    /// Once a second: an officer close to formed enemy troops may be hit.
+    /// Each hit doubles the time his staff takes; a second hit, or one in
+    /// three, kills him. The men lose his presence either way. The draw is a hash of the seed,
+    /// the officer and the second, so it needs no stored generator.
+    fn officer_risk(&mut self, o: usize) {
+        let off = &self.officers[o];
+        if off.hurt == Hurt::Fallen {
+            return;
+        }
+        let danger = fxi(DANGER_M);
+        let under_fire = self.bns.iter().any(|e| e.side != off.side && e.alive > 0 && e.morale != Morale::Routing && !e.aggregated && e.pos.within(off.pos, danger));
+        if !under_fire {
+            return;
+        }
+        let draw = rl_core::mix64(rl_core::stream_seed(self.seed, rl_core::Stream::Command, 0x6E4E_0000 + o as u64) ^ self.tick);
+        if draw % 1000 >= HIT_PER_S_PM as u64 {
+            return;
+        }
+        // One hit in three is mortal; a wounded man hit again falls.
+        let mortal = (draw / 1000) % 3 == 0;
+        let off = &mut self.officers[o];
+        off.hurt = if mortal || off.hurt == Hurt::Wounded { Hurt::Fallen } else { Hurt::Wounded };
+        // His staff carries on without him, more slowly with each blow.
+        off.staff_s *= 2;
+    }
+
+    /// Whether a fit officer of `side` is within presence of `pos`.
+    pub fn in_presence(&self, side: Side, pos: V2) -> bool {
+        self.officers.iter().any(|o| o.side == side && o.hurt == Hurt::Fit && o.pos.within(pos, fxi(PRESENCE_M)))
     }
 
     /// Give an officer a new intent. His staff need time before orders flow.
