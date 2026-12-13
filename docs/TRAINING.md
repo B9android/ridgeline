@@ -41,7 +41,7 @@ Each tool is a logged command (`Command::Practice`), so a drill with tools used 
 
 ## Part I: the school of the soldier (one battalion)
 
-Figures for the passing drills were measured on island 1809; the training ground map gives the same pass or fail.
+Figures were measured on island 1809, before the drills moved to their own map; on the training ground map every drill passes or fails the same way.
 
 | Stage | Drill | What it tests | Pass criteria | Status |
 |---|---|---|---|---|
