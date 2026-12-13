@@ -112,8 +112,7 @@ A battle ends when an army is broken, and a campaign when a side loses its home 
 
 These are left for the milestones that own them.
 
-- **The player sees the true enemy.** The AI marshal plans only on what its scouts report, but the player's view shows every enemy unit. Showing the player headquarters' belief is the first slice in [`docs/ROADMAP.md`](docs/ROADMAP.md).
-- **"General's eye" costs nothing.** Shift makes any order arrive at once; the general's personal presence is not built yet (first slice).
+- **What the player sees is new and lightly tuned.** By default (Settings, Command: "As the general") the player sees only the enemy the general can see or that is close to their own men; the rest shows as report rings and on the survey map. How far that should reach, and how the rings read from far up, still need playtesting.
 - **Sim changes break old saves.** A save is the command log replayed through the current sim and checked against its hash, so any change to the sim makes older saves fail that check. The format line (`ridgeline-save 1`) says nothing about which sim wrote it.
 - **Frame rate is measured on one machine:** 20,000 men at 144 to 156 fps on an RX 9060 XT (December 2026). Screenshots in the repo's tools are made on a software renderer.
 - **A beaten army inside a built-up capital can't be dug out.** Houses block sight and fire, and men don't fight in buildings, so a passive army that stays inside its capital is never shot at, and the town can't be besieged while it is there. The AI holds the rest of the island but can't finish the campaign (1 of 8 islands in the trials).

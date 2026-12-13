@@ -318,7 +318,7 @@ fn place(
     let t = time.elapsed_secs();
     for (mut c, mut tr, mut tag) in &mut q {
         let Some(b) = sim.bns.get(c.bn as usize) else { continue };
-        if b.alive == 0 || b.aggregated {
+        if b.alive == 0 || b.aggregated || !s.shown(b.id) {
             tr.set_if_neq(Transform::from_scale(Vec3::ZERO));
             c.at = None;
             continue;

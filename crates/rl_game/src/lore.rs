@@ -186,7 +186,7 @@ pub static ENTRIES: &[Entry] = &[
         Orders,
         "March",
         "Right-click the ground: the selection marches there.",
-        "The order goes by courier unless the unit is in earshot of the general (hold Shift for the general's eye: orders arrive at once). Units march in the formation they are in.",
+        "The order goes by courier unless the unit is in earshot of the general (in the easier command modes, chosen in Settings, hold Shift for the general's eye: orders arrive at once). Units march in the formation they are in.",
         "An order could take a quarter of an hour to reach a battalion across the field, and the situation had often changed when it arrived."
     ),
     e!(

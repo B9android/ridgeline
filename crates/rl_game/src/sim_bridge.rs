@@ -54,11 +54,21 @@ pub struct SimRes {
     /// Sim seconds actually run per real second, smoothed: the speed the
     /// game keeps up, which a big battle can hold below `speed`.
     pub effective: f32,
+    /// What the player is shown, per battalion (see `crate::fog`). Empty
+    /// shows everything.
+    pub fog: Vec<bool>,
+    /// Shift sends orders at once (the general's eye): off when playing as
+    /// the general.
+    pub generals_eye: bool,
 }
 
 impl SimRes {
+    /// The player is shown battalion `bn` (their own always).
+    pub fn shown(&self, bn: u32) -> bool {
+        self.fog.get(bn as usize).copied().unwrap_or(true)
+    }
     pub fn new(sim: Sim) -> SimRes {
-        SimRes { prev: sim.soldiers.pos.clone(), sim, accum: 0.0, speed: 1.0, paused: false, last_rejection: None, effective: 1.0 }
+        SimRes { prev: sim.soldiers.pos.clone(), sim, accum: 0.0, speed: 1.0, paused: false, last_rejection: None, effective: 1.0, fog: Vec::new(), generals_eye: true }
     }
     /// Fraction of the way from the previous tick to the current one.
     pub fn alpha(&self) -> f32 {

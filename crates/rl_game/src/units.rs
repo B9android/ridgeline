@@ -269,7 +269,8 @@ fn sync_figures(
         let k = f.0 as usize;
         // Men of an aggregate are not on the ground: its block stands for
         // them. Stragglers are not on the field at all.
-        if sim.bns[sim.soldiers.bn[k] as usize].aggregated || sim.soldiers.state[k] == SoldierState::Gone {
+        // An enemy the player is not shown (see `crate::fog`) is not drawn.
+        if sim.bns[sim.soldiers.bn[k] as usize].aggregated || sim.soldiers.state[k] == SoldierState::Gone || !s.shown(sim.soldiers.bn[k]) {
             tr.set_if_neq(Transform::from_scale(Vec3::ZERO));
             continue;
         }
@@ -308,7 +309,7 @@ fn sync_figures(
     }
     for (g, mut tr) in &mut guns {
         let b = &sim.bns[g.0 as usize];
-        if b.aggregated {
+        if b.aggregated || !s.shown(g.0) {
             tr.scale = Vec3::ZERO;
             continue;
         }

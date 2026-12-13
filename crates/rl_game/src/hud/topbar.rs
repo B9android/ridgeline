@@ -184,7 +184,19 @@ fn update(
     let sim = &s.sim;
     let t = sim.time_of_day_s();
     let day = sim.tick / (24 * rl_sim::campaign::HOUR) + 1;
+    // The enemy as headquarters knows it, when the player is not shown the
+    // whole field (see `crate::fog`): reported strength, not the truth.
+    let fogged = |side: Side| side != crate::input::PLAYER && !s.fog.is_empty();
+    let reported = || -> (u32, usize) {
+        let belief = &sim.belief[crate::input::PLAYER.idx()];
+        (belief.iter().map(|c| c.strength).sum(), belief.iter().filter(|c| c.routing).count())
+    };
     let men = |side: Side| -> (u32, u32, usize) {
+        if fogged(side) {
+            let (seen, running) = reported();
+            let all = sim.bns.iter().filter(|b| b.side == side).map(|b| b.men).sum();
+            return (seen, all, running);
+        }
         sim.bns
             .iter()
             .filter(|b| b.side == side)
@@ -230,7 +242,7 @@ fn update(
             Slot::HurryLabel => (if hurry.back_to.is_some() { "stop" } else { "until news" }).into(),
             Slot::Men(side) => {
                 let (alive, _, running) = men(side);
-                let mut out = format!("{} men", thousands(alive));
+                let mut out = if fogged(side) { format!("{} reported", thousands(alive)) } else { format!("{} men", thousands(alive)) };
                 if running > 0 {
                     out += &format!(", {running} running");
                 }

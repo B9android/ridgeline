@@ -184,12 +184,9 @@ impl Sim {
         self.couriers = keep;
     }
 
-    /// Every few seconds, each unit reports the enemy it can see. A report
-    /// reaches headquarters after a rider's journey.
-    pub(crate) fn report_step(&mut self) {
-        if !self.tick.is_multiple_of((REPORT_S * TICKS_PER_SEC) as u64) {
-            return;
-        }
+    /// How far formed bodies are seen now: daylight or night, shortened by
+    /// rain, snow and fog.
+    pub fn sight_range(&self) -> Fx {
         let night = {
             // Hour of the day (the clock runs on past midnight on campaign).
             let h = self.time_of_day_s() / 3600 % 24;
@@ -197,7 +194,30 @@ impl Sim {
         };
         let sight = if night { fxi(250) } else { fxi(SIGHT_M) };
         // terrain: rain, snow and fog shorten it.
-        let sight = sight * self.weather.visibility();
+        sight * self.weather.visibility()
+    }
+
+    /// Whether a watcher at `w` sees battalion `e`, with sight `sight`
+    /// (from [`Sim::sight_range`]). The one rule for both sides' reports and
+    /// for what the player is shown.
+    pub fn sees(&self, w: V2, e: &crate::Battalion, sight: Fx) -> bool {
+        // M9: most pairs are far apart; skip the smoke and the ground.
+        if !w.within(e.pos, sight * fx(115, 100)) {
+            return false;
+        }
+        let d = w.dist(e.pos);
+        // Smoke on the line of sight hides men; a body this big is seen at range.
+        // M7: a coat that stands out against the ground is seen further.
+        d < sight * self.custom.conspicuity(e.id) * (ONE - self.smoke.obscuration(w, e.pos) * fx(8, 10)) && self.line_of_sight(w, e.pos)
+    }
+
+    /// Every few seconds, each unit reports the enemy it can see. A report
+    /// reaches headquarters after a rider's journey.
+    pub(crate) fn report_step(&mut self) {
+        if !self.tick.is_multiple_of((REPORT_S * TICKS_PER_SEC) as u64) {
+            return;
+        }
+        let sight = self.sight_range();
         let mut new = Vec::new();
         for side in Side::BOTH {
             let hq = self.hq_pos(side);
@@ -210,19 +230,7 @@ impl Sim {
                     .filter(|b| b.side == side && b.alive > 0)
                     .map(|b| b.pos)
                     .chain(self.officers.iter().filter(|o| o.side == side).map(|o| o.pos));
-                let seen_from = watchers
-                    .filter(|&w| {
-                        // M9: most pairs are far apart; skip the smoke and the ground.
-                        if !w.within(e.pos, sight * fx(115, 100)) {
-                            return false;
-                        }
-                        let d = w.dist(e.pos);
-                        // Smoke on the line of sight hides men; a body this big is seen at range.
-                        // M7: a coat that stands out against the ground is seen further.
-                        d < sight * self.custom.conspicuity(e.id) * (ONE - self.smoke.obscuration(w, e.pos) * fx(8, 10))
-                            && self.line_of_sight(w, e.pos)
-                    })
-                    .min_by_key(|w| w.dist(hq));
+                let seen_from = watchers.filter(|&w| self.sees(w, e, sight)).min_by_key(|w| w.dist(hq));
                 let Some(w) = seen_from else { continue };
                 let delay = (w.dist(hq) / speed).to_num::<i64>() * TICKS_PER_SEC;
                 let strength = (e.alive + 25) / 50 * 50;

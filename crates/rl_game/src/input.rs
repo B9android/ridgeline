@@ -3,8 +3,9 @@
 //! Pause and time compression are client settings, not sim state.
 //!
 //! Orders to battalions go through headquarters: spoken within earshot of
-//! the general, otherwise carried by a courier who has to ride there. Hold
-//! Shift for the "General's eye" (orders arrive at once).
+//! the general, otherwise carried by a courier who has to ride there. In the
+//! easier command modes (see `hud::settings::CommandMode`), hold Shift for
+//! the "General's eye" (orders arrive at once).
 
 use crate::{
     GameSet, Origin,
@@ -38,9 +39,10 @@ fn v2(p: Vec2) -> V2 {
 
 const ALL_ARMS: [Arm; 3] = [Arm::Infantry, Arm::Cavalry, Arm::Artillery];
 
-/// An order to one battalion: through headquarters, or at once with Shift.
-fn order(keys: &ButtonInput<KeyCode>, bn: u32, directive: Directive) -> Order {
-    let direct = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+/// An order to one battalion: through headquarters, or at once with Shift
+/// where the command mode allows the general's eye (`s.generals_eye`).
+fn order(s: &SimRes, keys: &ButtonInput<KeyCode>, bn: u32, directive: Directive) -> Order {
+    let direct = s.generals_eye && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight));
     if direct {
         Order::Sim(match directive {
             Directive::Move(to) => Command::MoveTo { bn, to },
@@ -103,7 +105,7 @@ fn formation_orders(keys: Res<ButtonInput<KeyCode>>, s: Res<SimRes>, sel: Res<Se
     let own = ordered_units(&s, &sel, &[Arm::Infantry]);
     for (key, formation) in [(KeyCode::Digit1, Formation::Line), (KeyCode::Digit2, Formation::Column), (KeyCode::Digit3, Formation::Square)] {
         if keys.just_pressed(key) {
-            orders.write_batch(own.iter().map(|&bn| order(&keys, bn, Directive::Form(formation))));
+            orders.write_batch(own.iter().map(|&bn| order(&s, &keys, bn, Directive::Form(formation))));
         }
     }
     // V: the next way of firing, for all the selected foot together. The
@@ -116,7 +118,7 @@ fn formation_orders(keys: Res<ButtonInput<KeyCode>>, s: Res<SimRes>, sel: Res<Se
     }
     if keys.just_pressed(KeyCode::KeyH) {
         let all = ordered_units(&s, &sel, &ALL_ARMS);
-        orders.write_batch(all.iter().map(|&bn| order(&keys, bn, Directive::Halt)));
+        orders.write_batch(all.iter().map(|&bn| order(&s, &keys, bn, Directive::Halt)));
     }
 }
 
@@ -145,7 +147,7 @@ fn march_orders(
         let at = s.sim.bns[target as usize].pos;
         for &bn in &own {
             let d = if s.sim.bns[bn as usize].kind == Arm::Cavalry { Directive::Charge(target) } else { Directive::Move(at) };
-            orders.write(order(&keys, bn, d));
+            orders.write(order(&s, &keys, bn, d));
         }
         return;
     }
@@ -154,7 +156,7 @@ fn march_orders(
     for &bn in &own {
         let p = Vec2::from(s.sim.bns[bn as usize].pos.to_f32());
         let to = Vec2::new(x, y) + p - centre;
-        orders.write(order(&keys, bn, Directive::Move(V2::from_int(to.x as i64, to.y as i64))));
+        orders.write(order(&s, &keys, bn, Directive::Move(V2::from_int(to.x as i64, to.y as i64))));
     }
 }
 
@@ -265,7 +267,7 @@ fn intent_orders(
             }
             if let Some(target) = target {
                 for bn in horse {
-                    orders.write(order(&keys, bn, Directive::Charge(target)));
+                    orders.write(order(&s, &keys, bn, Directive::Charge(target)));
                 }
             }
         }
@@ -296,7 +298,7 @@ fn intent_orders(
             for (k, bn) in guns.into_iter().enumerate() {
                 // Batteries side by side, 60 m apart.
                 let spot = at + rl_core::V2::from_int(60 * k as i64, 0);
-                orders.write(order(&keys, bn, Directive::Move(spot)));
+                orders.write(order(&s, &keys, bn, Directive::Move(spot)));
             }
         }
     }
