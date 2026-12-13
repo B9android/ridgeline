@@ -32,6 +32,7 @@ pub mod save;
 pub mod scenario;
 pub mod smoke;
 pub mod trial;
+pub mod training;
 pub mod weather;
 pub mod will;
 pub mod operational;
@@ -283,6 +284,9 @@ pub enum Command {
     SetFire { bn: u32, mode: FireMode },
     /// M14: answer a demand from the government or a patron's mission.
     Answer { side: Side, task: u32, reply: politics::Reply },
+    /// The training ground's practice tools: spawn units, set the hour or
+    /// the sky, refill or remove a unit. Only on the training ground.
+    Practice(training::Practice),
 }
 
 /// What struck where (see [`Sim::impacts`]).
@@ -346,6 +350,8 @@ pub enum Rejection {
     TooFar,
     /// M14: no such demand or mission.
     NoSuchTask,
+    /// Practice tools work only on the training ground.
+    NotTraining,
 }
 
 #[derive(Clone, Debug)]
@@ -410,6 +416,8 @@ pub struct Sim {
     pub custom: custom::Custom,
     /// M8: a marshal's orders riding to his units.
     pub dispatch: dispatch::Dispatches,
+    /// The training ground's dummies and drill, when this sim is a drill.
+    pub training: Option<training::Training>,
     /// Where shot struck in the last few seconds: for the renderer and the
     /// sound only (not hashed, not saved; nothing in the sim reads it).
     pub impacts: Vec<Impact>,
@@ -449,6 +457,7 @@ impl Sim {
             will: will::ArmyWill::default(),
             custom: custom::Custom::default(),
             dispatch: dispatch::Dispatches::default(),
+            training: None,
             impacts: Vec::new(),
             world,
             tick: 0,
@@ -645,6 +654,7 @@ impl Sim {
             | Command::FormElites { side, .. } => Some(side),
             Command::Dress { bn: b, .. } | Command::ForcedMarch { bn: b, .. } | Command::IssueBread { bn: b } | Command::SetFire { bn: b, .. } => bn(b),
             Command::CutFollowers { side, .. } | Command::Answer { side, .. } => Some(side),
+            Command::Practice(_) => None,
         }
     }
 
@@ -732,6 +742,7 @@ impl Sim {
                 if self.can_issue_bread(bn) { Ok(()) } else { Err(Rejection::Locked) }
             }
             Command::Answer { side, task, reply } => self.check_answer(side, task, reply),
+            Command::Practice(p) => self.check_practice(p),
             Command::CutFollowers { side, train } => match self.logistics.trains.get(train as usize) {
                 Some(t) if t.side == side && t.followers && !t.taken => Ok(()),
                 _ => Err(Rejection::Locked),
@@ -802,6 +813,7 @@ impl Sim {
             }
             Command::CutFollowers { train, .. } => self.logistics.trains[train as usize].followers = false,
             Command::Answer { side, task, reply } => self.exec_answer(side, task, reply),
+            Command::Practice(p) => self.exec_practice(p),
             Command::Dress { bn, coat, facings, headgear } => {
                 if let Some(u) = self.custom.uniforms.get_mut(bn as usize) {
                     u.coat = coat;
@@ -1099,6 +1111,9 @@ impl Sim {
         self.custom.hash_into(&mut h);
         self.dispatch.hash_into(&mut h);
         self.logistics.hash_into(&mut h);
+        if let Some(t) = &self.training {
+            t.hash_into(&mut h);
+        }
         for a in &self.armies {
             for id in &a.loadout.picked {
                 h.bytes(id.as_bytes());

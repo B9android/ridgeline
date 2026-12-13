@@ -1080,6 +1080,8 @@ fn by_name_inner(world: Arc<World>, name: &str, args: &[String]) -> Option<Sim> 
             Some(sim)
         }
         "battle" => Some(battle(world, args.first().is_some_and(|a| a == "auto"))),
+        // The training ground: one drill, named in the first argument.
+        "training" => crate::training::drill(world, crate::training::Drill::parse(args.first()?)?),
         "meeting" => Some(meeting(world, args.first().and_then(|d| d.parse().ok()).unwrap_or(2))),
         // M7: an order of battle, carried whole in the first argument.
         "oob" => {

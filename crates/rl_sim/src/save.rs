@@ -35,6 +35,10 @@ impl Save {
     /// The island this save was played on: its seed and size, shaped by the
     /// `world=<settings>` argument when the player shaped it.
     pub fn world(&self) -> rl_world::World {
+        // The training ground is laid by hand, not generated from a seed.
+        if self.scenario == "training" {
+            return rl_world::World::training_ground();
+        }
         let params = rl_world::WorldParams { seed: self.world_seed, size_m: self.world_size_m, spacing_m: 16 };
         rl_world::World::generate_with(params, rl_world::GenSettings::from_args(&self.args))
     }
@@ -137,6 +141,7 @@ pub fn encode(c: &Command) -> String {
         Command::IssueBread { bn } => format!("bread {bn}"),
         Command::CutFollowers { side: s, train } => format!("cutfollowers {} {train}", side(s)),
         Command::SetFire { bn, mode } => format!("fire {bn} {}", mode as u8),
+        Command::Practice(p) => format!("practice {}", p.encode()),
         Command::Answer { side: s, task, reply } => match reply {
             Reply::Accept => format!("answer {} {task} accept", side(s)),
             Reply::Decline => format!("answer {} {task} decline", side(s)),
@@ -261,6 +266,10 @@ pub fn decode(t: &[&str]) -> Result<Command, ParseError> {
             Command::SetFire { bn, mode }
         }
         "bread" => Command::IssueBread { bn: k.n()? },
+        "practice" => {
+            let rest: Vec<&str> = std::iter::from_fn(|| k.word().ok()).collect();
+            Command::Practice(crate::training::Practice::decode(&rest).ok_or(ParseError("bad practice tool".into()))?)
+        }
         "cutfollowers" => Command::CutFollowers { side: k.side()?, train: k.n()? },
         "answer" => {
             let side = k.side()?;

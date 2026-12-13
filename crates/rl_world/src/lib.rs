@@ -53,6 +53,7 @@ mod query;
 mod roads;
 mod settle;
 mod shape;
+pub mod training;
 pub mod ways;
 
 pub use climate::{Biome, Climate};
@@ -417,6 +418,8 @@ pub struct World {
     pub(crate) bgrid_n: usize,
     pub(crate) bgrid_start: Vec<u32>,
     pub(crate) bgrid_ids: Vec<u32>,
+    /// The training ground: no battle-scale undulations on the ground.
+    pub flat: bool,
 }
 
 /// Building index cell size in metres.
@@ -477,6 +480,7 @@ impl World {
             bgrid_n: 0,
             bgrid_start: Vec::new(),
             bgrid_ids: Vec::new(),
+            flat: false,
         };
         w.shape();
         w.geology();

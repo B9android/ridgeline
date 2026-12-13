@@ -28,6 +28,7 @@ mod card;
 mod dispatches;
 mod doctrine;
 mod help;
+mod hints;
 mod minimap;
 mod outcome;
 mod overlay_bar;
@@ -71,6 +72,7 @@ impl Plugin for HudPlugin {
                 outcome::plugin,
                 help::plugin,
                 overlay_bar::plugin,
+                hints::plugin,
             ))
             .add_plugins((widgets::plugin, screens::plugin, pause::plugin, army::plugin, campaign_map::plugin, settings::plugin, toolbar::plugin));
     }

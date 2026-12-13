@@ -12,6 +12,8 @@
 //! K cavalry charge | G guns forward | H halt | Shift: orders arrive at once |
 //! Space pause | +/- time compression | T tilt-shift on/off.
 //! Art styles (optional shaders, low poly by default): Esc, Art style.
+//! Training ground (`--scenario training --drill range`): one drill on its
+//! own (parade, formations, range, pond, river, passing, volley).
 //! Campaign (`--scenario campaign [--french P] [--allied P] [--play]`):
 //! Y school of war (doctrine trees) | U/I/O raise foot/horse/guns near the cursor | P building
 //! menu of the town nearest the cursor | F5 save (`--load file` resumes).
@@ -54,6 +56,7 @@ mod ui_motion;
 mod towns;
 mod traffic;
 mod townsfolk;
+mod training;
 mod units;
 mod version;
 mod water;
@@ -104,8 +107,11 @@ pub struct Launch {
     pub frames: u32,
     /// Add reserves until this many men are on the field (scale tests).
     pub men: u32,
-    /// `battle` (default) or `march`: two corps meet on the road.
+    /// `battle` (default) or `march`: two corps meet on the road; or
+    /// `training`: one drill on the training ground (`--drill`).
     pub scenario: String,
+    /// The training ground's drill (`--drill range`; see `rl_sim::training`).
+    pub drill: String,
     /// Time this many frames after warm-up, print the numbers, exit.
     pub bench_frames: u32,
     /// Campaign: each side's doctrine path (fire, shock, guns).
@@ -142,6 +148,8 @@ pub struct Launch {
     pub no_hud: bool,
     /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
     pub overlay: Option<String>,
+    /// Show this first-time hint (`--hint start|march|courier|enemy|fire|campaign`), for screenshots.
+    pub hint: Option<String>,
 }
 
 impl Launch {
@@ -161,15 +169,26 @@ impl Launch {
             start_hour: get("--time").and_then(|s| s.parse().ok()),
             advance_s: get("--advance").and_then(|s| s.parse().ok()).unwrap_or(0),
             // polish: a campaign opens over the army, not beside one gun.
-            cam_dist: num("--cam-dist", if get("--scenario").as_deref() == Some("campaign") { 1800.0 } else { 140.0 }),
-            cam_pitch: num("--cam-pitch", 0.36),
-            cam_yaw: num("--cam-yaw", -0.9),
-            focus_bn: get("--focus").and_then(|s| s.parse().ok()).unwrap_or(5),
+            cam_dist: num(
+                "--cam-dist",
+                match get("--scenario").as_deref() {
+                    Some("campaign") => 1800.0,
+                    // The training ground: the unit and its marker in one view.
+                    Some("training") => 420.0,
+                    _ => 140.0,
+                },
+            ),
+            cam_pitch: num("--cam-pitch", if get("--scenario").as_deref() == Some("training") { 0.6 } else { 0.36 }),
+            // The training ground looks over the unit's shoulder, not from its flank.
+            cam_yaw: num("--cam-yaw", if get("--scenario").as_deref() == Some("training") { -0.35 } else { -0.9 }),
+            // The training ground's own unit is the first.
+            focus_bn: get("--focus").and_then(|s| s.parse().ok()).unwrap_or(if get("--scenario").as_deref() == Some("training") { 0 } else { 5 }),
             auto: args.iter().any(|a| a == "--auto"),
             screenshot: get("--screenshot"),
             frames: get("--frames").and_then(|s| s.parse().ok()).unwrap_or(90),
             men: get("--men").and_then(|s| s.parse().ok()).unwrap_or(0),
             scenario: get("--scenario").unwrap_or_else(|| "battle".into()),
+            drill: get("--drill").unwrap_or_else(|| "range".into()),
             bench_frames: get("--bench").and_then(|s| s.parse().ok()).unwrap_or(0),
             paths: [get("--french").unwrap_or_else(|| "shock".into()), get("--allied").unwrap_or_else(|| "guns".into())],
             play: args.iter().any(|a| a == "--play"),
@@ -191,6 +210,7 @@ impl Launch {
             style: get("--style"),
             no_hud: args.iter().any(|a| a == "--no-hud"),
             overlay: get("--overlay"),
+            hint: get("--hint"),
         }
     }
 }
@@ -250,7 +270,8 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(playtest::PlaytestPlugin)
             .add_plugins(art_style::ArtStylePlugin)
             .add_plugins(overlay::OverlayPlugin)
-            .add_plugins(version::VersionPlugin);
+            .add_plugins(version::VersionPlugin)
+            .add_plugins(training::TrainingPlugin);
     }
 }
 

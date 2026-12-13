@@ -68,7 +68,13 @@ fn spawn_loading_screen(mut commands: Commands) {
 /// French one by default), or the point `--look x,y` names.
 pub fn initial_focus(launch: &Launch, sim: &rl_sim::Sim) -> Vec2 {
     let (bx, by) = sim.bns[launch.focus_bn.min(sim.bns.len() - 1)].pos.to_f32();
-    launch.look.unwrap_or(Vec2::new(bx, by))
+    // The training ground: between the unit and its marker (or the dummies,
+    // or the other unit), so both are in the picture.
+    let drill = sim.training.as_ref().and_then(|t| t.goal.or_else(|| sim.bns.get(1).map(|b| b.pos))).map(|g| {
+        let (gx, gy) = g.to_f32();
+        Vec2::new(bx + gx, by + gy) / 2.0
+    });
+    launch.look.or(drill).unwrap_or(Vec2::new(bx, by))
 }
 
 /// polish: a veil over the first moments on the field, while the sky,
@@ -112,6 +118,8 @@ fn setup(mut commands: Commands, launch: Res<Launch>, s: Res<SimRes>) {
     }
     let sim = &s.sim;
     let (_, dir) = sim.world.battle_site();
+    // The training ground: look the way the first unit faces.
+    let dir = if sim.training.is_some() { sim.bns[0].facing } else { dir };
     let (dx, dy) = dir.to_f32();
     // Frame the focus from its flank.
     commands.insert_resource(CamRig::new(initial_focus(&launch, sim), dy.atan2(dx) + launch.cam_yaw, launch.cam_pitch, launch.cam_dist));
