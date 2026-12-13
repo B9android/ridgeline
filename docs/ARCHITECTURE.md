@@ -4,15 +4,17 @@ This is the one-page version of the game and the code. `REDESIGN.md` keeps the l
 
 ## The game in one paragraph
 
-Ridgeline is a Napoleonic-era battle game played on a procedurally generated island, at true scale, as a living miniature. You raise an army, choose its doctrines, and fight across a new island each campaign. Every soldier is simulated; battles are decided by terrain, formation, fatigue and morale rather than hit points. History is the influence, not the script: your campaign will not replay 1809.
+Ridgeline is a game about commanding an army you cannot fully see or control. You are one general, on horseback, on a new procedurally generated island each campaign, sometime between 1805 and 1815. Every soldier is simulated and battles are decided by ground, formation, fatigue and morale rather than hit points. Orders ride by courier and arrive late; what you see of the enemy is what your scouts last reported. The theme is friction: the distance between what you order and what happens. History is the influence, not the script: your campaign will not replay 1809.
 
-## Five pillars
+## Three pillars
 
-1. **One world, one clock, one scale.** One continuous island, 1 m = 1 m, 1 tick = 0.25 s. The map you march across is the ground you fight on.
-2. **Bottom-up sim.** Soldiers, not unit cards. Formations are slot shapes; drill is the time it takes to change them.
-3. **Morale decides.** Units break long before they die. Cohesion shows on screen as ragged ranks.
-4. **A living miniature.** Painted figures, tilt-shift focus, real sun and sky. Readable at 12 m and at 30 km.
-5. **Your army, your story.** Procedural islands, a doctrine tree, field works you place, an army you raise and train. Realism sets the rules; it does not fix the outcome.
+Every feature serves at least one of these, or it waits (see [`ROADMAP.md`](ROADMAP.md)).
+
+1. **Command through friction.** You are a person in the battle, not above it. You see belief, not truth; orders take time; your presence steadies men near you. "General's eye" (Shift: orders arrive at once) is a difficulty option, not the way the game is meant to be played.
+2. **One living island.** One continuous island, 1 m = 1 m, 1 tick = 0.25 s. The map you march across is the ground you fight on, and terrain, roads, towns and weather change what armies can do.
+3. **An army that remembers.** Regiments you raise, name, dress and train carry their losses, experience and doctrine from battle to battle. Doctrines change the rules your men obey, never flat bonuses.
+
+Under all three sit the foundations that make them possible: the deterministic bottom-up sim (soldiers, not unit cards; morale breaks units long before they die), the living-miniature look, and period paper for everything the player reads.
 
 ## The core loop
 
@@ -161,8 +163,8 @@ Reproduce with `rl_cli paths` (M6), `rl_cli campaign`, `rl_cli duel --assault`, 
 
 ## What is next
 
-M1 to M7 and S2 are done, except that M4's 60 fps target still needs a run on real hardware (`rl_game --men 20000 --bench 300`, the S1 milestone). The M4 leftovers (camera-following terrain LOD, and figure animation in the shadow pass) are done. Left over from M5: baggage trains and re-routing round a jam (both in M9). Left over from M7: figures painted in their battalion's uniform (the sim has it; the renderer paints by side). M8 is done: dispatches are in (orders ride and can be taken), and the marshal plans on belief (`marshal.rs`). M9 is done too (see its row). Next: M10. The long-term roadmap (S1 to S3, M7 to M33) is the "Ridgeline long-term roadmap" doc; exit tests per milestone are in `REDESIGN.md`.
+M0 to M10 are done and M11 is built (its 50-seed balance run is still to do). From here the work goes depth first: one battle finished end to end, then three campaign days, then one whole campaign, before anything widens. The slices, the "finished" bar and the rules for adding features are in [`ROADMAP.md`](ROADMAP.md). Exit tests for the numbered milestones stay in `REDESIGN.md`; what each milestone added is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Open question
 
-Direct control: by default you command through your general's intent and couriers. Holding Shift gives the "General's eye" (orders arrive at once). Both are in the build; which one is the default is a choice about feel.
+Command model. Both modes are in the build: by default orders go through your general's intent and couriers, and holding Shift gives the "General's eye" (orders arrive at once). The recommendation is that couriers and belief are the game and the General's eye becomes a difficulty setting, because friction is the theme; this waits on the owner's decision and is the first thing slice 1 settles.
