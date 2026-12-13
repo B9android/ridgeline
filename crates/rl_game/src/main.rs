@@ -142,6 +142,8 @@ pub struct Launch {
     pub no_hud: bool,
     /// Lay a staff map over the field from the start (`--overlay supply|ground|sight|fire|hold|command`), for screenshots.
     pub overlay: Option<String>,
+    /// Show this first-time hint (`--hint start|march|courier|enemy|fire|campaign`), for screenshots.
+    pub hint: Option<String>,
 }
 
 impl Launch {
@@ -191,6 +193,7 @@ impl Launch {
             style: get("--style"),
             no_hud: args.iter().any(|a| a == "--no-hud"),
             overlay: get("--overlay"),
+            hint: get("--hint"),
         }
     }
 }
