@@ -45,4 +45,4 @@ The numbered milestones (M12 to M33) stay as the catalogue of what could be buil
 - ~~Earshot~~: the two distances mean different things and are now named so: a general's voice carries 150 m (`command::EARSHOT_M`); within 300 m of a marshal's headquarters an aide carries an order in person (`dispatch::IN_PERSON_M`).
 - ~~Battle result screen~~: it existed; it now also says when a general was wounded or fell.
 - ~~Save versioning~~: done (`save::SIM_VERSION`, bumped with every golden re-bless).
-- The 50-seed M11 balance run, to close M11.
+- The 50-seed M11 balance run: done, and M11 is **not** closed. On main (December 13, 2026): fire 20%, shock 63%, guns 80%, light 24%, horse 62% against the field (target 40-60%); with the general's presence and risk: 24%, 68%, 72%, 30%, 56%. Fire and light also tie on musket share. Balancing the doctrine paths moves to slice 3, where the whole campaign and its doctrine choices are finished.
