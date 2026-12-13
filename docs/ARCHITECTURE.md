@@ -65,6 +65,8 @@ The sim asks the world four things, all deterministic: `going_in(p, conditions)`
 | `combat` | Musket balls as dispersed rays tested against real soldier positions; suppression, cohesion and resolve; morale states with hysteresis; shock decided by impetus against the bayonets actually facing the attack |
 | `artillery` | Round shot traced over the heightfield to first graze, then ricochet hops on hard ground or burial in soft ground, killing every man its path passes through; canister cones |
 | `command` | Officer brains (hold or attack intents, personality, staff delay), couriers that ride and can be taken, belief built from delayed reports and line of sight |
+| `pathing` | Routes round deep water: A* over the world grid when the straight line is wet, crossing by bridges and fords; men never sent into deep water |
+| `crowd` | Friendly units give way: a marching unit takes the oblique step round a friend's ground, keeps right head-on, halts short of a friend on its destination |
 | `roads` | The road network as a graph (junctions where roads share a 64 m grid point) and shortest routes |
 | `march` | Columns as aggregates on the road (head, tail, road space, queues and jams, filing off, deploying to a spot); the sim's level of detail: resolve men within 3 km of an enemy, fold them away beyond 5 km |
 | `campaign` | Towns that change hands by who holds the ground, their hourly recruits and money and daily doctrine points; depots, barracks and academies built over days; supply, foraging, hunger and straggling; drill in camp; raising regiments; doctrine adopted mid-campaign (existing regiments re-form); the AI marshal (one per computer side, of one doctrine path) |

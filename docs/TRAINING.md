@@ -49,14 +49,14 @@ Figures were measured on island 1809, before the drills moved to their own map; 
 | 2 | `formations` | Changing formation | Line to square in the drill-book time (45 s, undrilled), at most 6 men out of their places 30 s later; back to line, the same | **Passes** |
 | 3 | `range` | Fire and reload | Against the dummy at 100 m for 3 min: the dummy never loses a man or wavers; every musket of the two firing ranks fires 4.5 to 7.5 rounds (25 s reload plus up to 8 s fumbling); hit rate 1 to 15%; the battalion stays steady and whole | **Passes**: at will 2,724 rounds, 3.7% hits |
 | 3b | `range`, by volley | Fire control | By battalion volley, at least 4 volleys in 3 min, most of them with 150 or more muskets going off in the same tick | **Passes**: by volley 2,255 rounds, 4.7% hits |
-| 4 | `pond` | Water is an obstacle | Ordered to the far side of a pond, the battalion goes round: no man ever stands in a lake, and it arrives within 30 min | **Fails**: all 600 men march into the lake |
-| 5 | `river` | Bridges and fords | Ordered across a river too deep to wade, the battalion uses the bridge: no man ever stands in deep water, and it arrives within 30 min | **Fails**: 597 men wade the river |
+| 4 | `pond` | Water is an obstacle | Ordered to the far side of a pond, the battalion goes round: no man ever stands in a lake, and it arrives within 30 min | **Passes**: the battalion goes round, no man wet (all 600 marched into the lake before `pathing`) |
+| 5 | `river` | Bridges and fords | Ordered across a river too deep to wade, the battalion uses the bridge: no man ever stands in deep water, and it arrives within 30 min | **Passes**: the column files over the bridge, no man wet (597 waded before `pathing`) |
 
 ## Part II: the school of the battalion (two units)
 
 | Stage | Drill | What it tests | Pass criteria | Status |
 |---|---|---|---|---|
-| 6 | `passing` | Units do not walk through each other | Two friendly columns swap places head-on: they arrive, and at no moment do more than 10 men of one stand within 0.6 m of a man of the other | **Fails**: 274 men inside the other battalion's ranks (391 on island 1809) |
+| 6 | `passing` | Units do not walk through each other | Two friendly columns swap places head-on: they arrive, and at no moment do more than 10 men of one stand within 0.6 m of a man of the other | **Passes**: no man of one within 0.6 m of the other (was 274); a battalion sent past a halted friend goes round it, and one sent onto its ground halts short |
 | 7 | `volley` | The musket duel | Two lines by volley at 150 m: one breaks within 20 min, after at least 20 men have fallen | **Passes**: decided in 206 s |
 | 8 | (next) | Legible combat | In the duel, the player can see who is firing, who is being hit and why a unit breaks: muzzle flashes per volley, men falling where the balls land, morale changes in the dispatches. Criteria to write with the read-out: every rout has a logged cause | To do |
 | 9 | (next) | Column against line, square against horse | The M1 and M2 exit tests, rebuilt as drills the player can watch (`scenario::duel`, `cavalry_vs`) | To do |
@@ -87,7 +87,7 @@ What the tutorial still needs beyond the drills: a lesson list in the menu with 
 
 ## Fix order
 
-1. **Water** (stages 4 and 5): battalions need a route round water that cannot be waded, using bridges and fords. Today `battalion_move_step` walks straight at the destination and the water only slows the men to 10%.
-2. **Overlap** (stage 6): battalions need to keep their distance from friends. Today nothing in the sim keeps two units apart.
+1. **Water** (stages 4 and 5): **done** (`rl_sim/src/pathing.rs`). A unit whose straight line crosses deep water plans a route round it by A* over the world grid, keeping 32 m off the water except at bridges and fords, and lines up 40 m either side of a crossing. Men whose place in the formation would be under water close on the centre line (a column files over a bridge), and neither a unit nor a man ever steps from dry ground into deep water. Routing units, charges, road columns and aggregates are not routed; the guards still keep resolved units out of the water.
+2. **Overlap** (stage 6): **done** (`rl_sim/src/crowd.rs`). Each formed unit covers a box of ground. A marching unit looks 20 m ahead, and if its box would run into a friend's it takes the oblique step: it keeps its front toward the destination and edges half-left or half-right (or sidesteps outright) until the way is clear. Head-on, both keep to their right. A unit sent onto ground a friend holds halts short of it. A unit that has worked round friends for a full minute without a clear road presses on through (a passage of lines), so nothing can jam for good. Enemies are not obstacles (contact is combat), nor are charges, routing units, road columns or aggregates.
 3. **Legible combat** (stage 8).
 4. Capture (stage 12), with the capture thread.

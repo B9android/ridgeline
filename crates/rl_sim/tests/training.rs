@@ -103,7 +103,7 @@ fn range_volleys_go_off_together() {
 
 /// Stage 4: round the pond. No man may wade into a lake.
 #[test]
-#[ignore = "known broken (TRAINING.md stage 4): units march straight through lakes"]
+
 fn pond_no_man_wades_a_lake() {
     let mut sim = drill(Drill::Pond);
     let mut worst = 0;
@@ -117,7 +117,7 @@ fn pond_no_man_wades_a_lake() {
 
 /// Stage 5: over the bridge. No man may wade a deep river.
 #[test]
-#[ignore = "known broken (TRAINING.md stage 5): units wade deep rivers instead of using the bridge"]
+
 fn river_crossed_by_the_bridge() {
     let mut sim = drill(Drill::River);
     let mut worst = 0;
@@ -132,7 +132,6 @@ fn river_crossed_by_the_bridge() {
 /// Stage 6: two battalions swap places head-on without marching through
 /// each other.
 #[test]
-#[ignore = "known broken (TRAINING.md stage 6): units walk through each other"]
 fn passing_ranks_never_interpenetrate() {
     let mut sim = drill(Drill::Passing);
     let mut worst = 0;
@@ -144,6 +143,38 @@ fn passing_ranks_never_interpenetrate() {
     });
     assert!(done.is_some(), "the battalions never reached each other's places");
     assert!(worst <= 10, "{worst} men stood inside the other battalion's ranks at once");
+}
+
+/// Stage 6, the other half: a battalion sent past a halted friend goes round
+/// it, and one sent onto the friend's own ground halts short of it.
+#[test]
+fn a_halted_friend_is_gone_round_not_through() {
+    use rl_sim::Command;
+    let mut sim = drill(Drill::Passing);
+    let (a, b) = (sim.bns[0].pos, sim.bns[1].pos);
+    let beyond = b + (b - a).norm().scale(fxi(150));
+    sim.apply(Command::MoveTo { bn: 0, to: beyond }).expect("move");
+    let mut worst = 0;
+    let done = training::run_until(&mut sim, 900, |s| {
+        if s.tick.is_multiple_of(8) {
+            worst = worst.max(men_overlapping(s, 0, 1, fx(6, 10)));
+        }
+        s.bns[0].dest.is_none()
+    });
+    assert!(done.is_some(), "never got past the halted battalion");
+    assert!(worst <= 10, "{worst} men marched through the halted battalion's ranks");
+    assert!(sim.bns[0].pos.dist(beyond) < fxi(5), "stopped {} m short of the far marker", sim.bns[0].pos.dist(beyond));
+    // Now onto the friend's own ground: it halts short, it does not barge in.
+    sim.apply(Command::MoveTo { bn: 0, to: sim.bns[1].pos }).expect("move");
+    let mut worst = 0;
+    let done = training::run_until(&mut sim, 900, |s| {
+        if s.tick.is_multiple_of(8) {
+            worst = worst.max(men_overlapping(s, 0, 1, fx(6, 10)));
+        }
+        s.bns[0].dest.is_none()
+    });
+    assert!(done.is_some(), "never halted");
+    assert!(worst <= 10, "{worst} men pushed into the halted battalion's ranks");
 }
 
 /// Stage 7: the musket duel. Two lines by volley at 150 m reach a decision
@@ -205,4 +236,21 @@ fn practice_tools_work_save_and_are_refused_outside_training() {
     // In a battle the tools are refused.
     let mut battle = scenario::duel(testkit::world(1809, 12_288), 1, Formation::Line, Formation::Line, 150, false);
     assert_eq!(battle.apply(Command::Practice(Practice::Hour { hour: 5 })), Err(Rejection::NotTraining));
+}
+
+/// Stages 4 and 5 on a generated island too: the routes round water are
+/// not a property of the hand-laid map.
+#[test]
+fn water_drills_hold_on_island_1809() {
+    for d in [Drill::Pond, Drill::River] {
+        let mut sim = training::drill(testkit::world(1809, 12_288), d).expect("island 1809 has the ground");
+        training::standard_orders(&mut sim);
+        let mut worst = 0;
+        let arrived = training::run_until(&mut sim, 1800, |s| {
+            worst = worst.max(men_in_deep_water(s, 0));
+            s.bns[0].dest.is_none()
+        });
+        assert_eq!(worst, 0, "{}: {worst} men stood in deep water at once", d.name());
+        assert!(arrived.is_some(), "{}: never arrived", d.name());
+    }
 }

@@ -32,6 +32,8 @@ pub mod scenario;
 pub mod smoke;
 pub mod trial;
 pub mod training;
+pub mod pathing;
+pub(crate) mod crowd;
 pub mod weather;
 pub mod will;
 pub mod operational;
@@ -214,6 +216,14 @@ pub struct Battalion {
     pub fire: FireControl,
     /// Men standing when the ranks last closed (see `drill::close_ranks`).
     pub closed: u32,
+    /// Waypoints round deep water before `dest` (see `pathing`); empty when
+    /// the way is straight.
+    pub path: Vec<V2>,
+    /// The destination `path` was planned for.
+    pub path_for: Option<V2>,
+    /// Ticks this unit has spent working its way round friends without a
+    /// clear road; past a minute it presses on through them.
+    pub jam: u32,
 }
 
 /// A field work: placed as a blueprint, built by labour.
@@ -428,6 +438,9 @@ pub struct Sim {
     /// need not work them out for every man every tick. Derived data: not
     /// hashed, rebuilt whenever the formation or slot shape differs.
     slot_cache: Vec<SlotCache>,
+    /// Whether deep water lies within each battalion's reach (see
+    /// `pathing`), re-measured every 4 s. Derived data: not hashed.
+    wet_cache: Vec<bool>,
 }
 
 /// Slot offsets `(right, forward)` for one battalion's formation and shape.
@@ -444,6 +457,7 @@ impl Sim {
         let roads = Arc::new(roads::RoadNet::build(&world));
         Sim {
             slot_cache: Vec::new(),
+            wet_cache: Vec::new(),
             roads,
             lod: false,
             op_k: 1,
@@ -620,6 +634,9 @@ impl Sim {
             corps: 0,
             fire: FireControl { fired: u64::MAX, ..FireControl::default() },
             closed: men,
+            path: Vec::new(),
+            path_for: None,
+            jam: 0,
         });
         id
     }
@@ -928,6 +945,12 @@ impl Sim {
 
     fn battalion_move_step(&mut self) {
         self.charge_step();
+        // Routes round water, for every unit whose destination has changed.
+        for i in 0..self.bns.len() {
+            if self.bns[i].dest != self.bns[i].path_for {
+                self.plan_route(i);
+            }
+        }
         let world = self.world.clone();
         let cond = self.weather.conditions();
         let paces = [&self.armies[0].rules, &self.armies[1].rules].map(|r| (r.pace_line, r.pace_column, r.pace_square));
@@ -939,13 +962,22 @@ impl Sim {
         let (dtk, k) = (self.dtk(), self.op_k);
         // M9: forced marches, bare feet and gun teams set the pace.
         let march_k: Vec<Fx> = if self.logistics.enabled { (0..self.bns.len()).map(|i| self.march_k(i)).collect() } else { Vec::new() };
+        // Where every formed unit stands, so friends give way to each other.
+        let feet = crowd::feet(&self.bns);
         for b in &mut self.bns {
             if b.changing.is_some() {
                 continue;
             }
             let Some(dest) = b.dest else { continue };
+            // Round water: head for the next waypoint, then the destination.
+            if let Some(&w) = b.path.first()
+                && b.pos.dist(w) < pathing::waypoint_m()
+            {
+                b.path.remove(0);
+            }
+            let dest = b.path.first().copied().unwrap_or(dest);
             let to = dest - b.pos;
-            if to.len() < fx(15, 10) {
+            if to.len() < fx(15, 10) && b.path.is_empty() {
                 b.dest = None;
                 if let Some(f) = b.arrive.take() {
                     b.facing = f;
@@ -992,7 +1024,38 @@ impl Sim {
             let grade = (world.height_at(ahead) - world.height_at(b.pos)) / fxi(8);
             let slope_k = (ONE - grade.max(ZERO) * fxi(3) - grade.min(ZERO).abs()).max(fx(3, 10));
             let lk = march_k.get(b.id as usize).copied().unwrap_or(ONE);
-            b.pos = b.pos.approach(dest, base * going * slope_k * dtk * lk);
+            let step = base * going * slope_k * dtk * lk;
+            let mut next = b.pos.approach(dest, step);
+            // Friends in the way: the oblique step round them, or a halt.
+            if crowd::gives_way(b) {
+                let (w, d) = b.slots.half_extent(b.formation);
+                let wet = |p: V2| !b.aggregated && b.road.is_none() && pathing::deep_water(&world, p);
+                let way = crowd::give_way(&feet, b.id as usize, b.side, b.pos, b.facing, w, d, dest, wet);
+                b.jam = if way == crowd::Way::Ahead { 0 } else { b.jam + 1 };
+                match way {
+                    // Jammed a minute: press on through (a passage of lines).
+                    _ if b.jam > crowd::JAM_TICKS => {}
+                    crowd::Way::Ahead => {}
+                    crowd::Way::Step(dir) => next = b.pos + dir.scale(step),
+                    crowd::Way::Hold => continue,
+                    crowd::Way::Halt => {
+                        b.dest = None;
+                        b.path.clear();
+                        b.jam = 0;
+                        if let Some(f) = b.arrive.take() {
+                            b.facing = f;
+                            arrived.push(b.id);
+                        }
+                        continue;
+                    }
+                }
+            }
+            // Never march from dry ground into deep water (aggregates and
+            // road columns are abstract: the march module moves them).
+            if !b.aggregated && b.road.is_none() && pathing::deep_water(&world, next) && !pathing::deep_water(&world, b.pos) {
+                continue;
+            }
+            b.pos = next;
             if going < fx(8, 10) {
                 b.cohesion = (b.cohesion - fx(k, 800)).max(fx(3, 10));
             }
@@ -1039,6 +1102,16 @@ impl Sim {
             let n = b.slots.companies * b.slots.per_company;
             c.offsets = (0..n).map(|k| b.slots.slot(b.formation, k)).collect();
         }
+        // Water near each unit, re-measured every 4 s (and for new units).
+        let fresh = self.tick.is_multiple_of(16) || self.wet_cache.len() != self.bns.len();
+        if fresh {
+            self.wet_cache = self
+                .bns
+                .iter()
+                .map(|b| !b.aggregated && pathing::water_within(world, b.pos, (b.slots.line_frontage() / fxi(2)).to_num::<i64>() + 60))
+                .collect();
+        }
+        let wet_cache = &self.wet_cache;
         let cache = &self.slot_cache;
         // Hot loop: a battle steps every man four times a second. Each
         // battalion's constants are hoisted, and the gap's length is taken
@@ -1052,6 +1125,9 @@ impl Sim {
                 Arm::Cavalry => (fxi(10), fxi(8)),
                 _ => (fx(25, 10), fx(16, 10)),
             };
+            // Deep water within the unit's reach: then no man is sent to a
+            // place under water (he closes on the centre line instead).
+            let wet_near = wet_cache[b.id as usize];
             for k in b.first as usize..(b.first + b.men) as usize {
                 if s.state[k] != SoldierState::Ok {
                     continue;
@@ -1067,7 +1143,14 @@ impl Sim {
                     Fx::from_bits(rl_core::lattice(k as u64, epoch, 1) << 17),
                 )
                 .scale(err);
-                let target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
+                let mut target = b.pos + V2::local_to_world(b.facing, r, f) + jitter;
+                // Looking 36 m ahead, so the files close up before the bank.
+                if wet_near && (0..=3i64).any(|a| pathing::deep_water(world, target + b.facing.scale(fxi(a * 12)))) {
+                    target = b.pos + V2::local_to_world(b.facing, ZERO, f);
+                    if pathing::deep_water(world, target) {
+                        target = b.pos;
+                    }
+                }
                 let gap = target - s.pos[k];
                 if gap == V2::ZERO {
                     // On his mark: he stays and faces his slot's way.
@@ -1081,7 +1164,13 @@ impl Sim {
                 let going = if g < 256 { going_frac[g as usize] } else { Fx::from_num(g) / fxi(100) };
                 let step = pace * going * Fx::from_num(s.stride[k]) / fxi(1000) * dt();
                 // V2::approach, with its length already known.
-                s.pos[k] = if d <= step { target } else { s.pos[k] + gap.scale(step / d) };
+                let next = if d <= step { target } else { s.pos[k] + gap.scale(step / d) };
+                // A man never steps from dry ground into deep water: he waits
+                // on the bank until his way is clear.
+                if wet_near && pathing::deep_water(world, next) && !pathing::deep_water(world, s.pos[k]) {
+                    continue;
+                }
+                s.pos[k] = next;
                 s.facing[k] = if d > fx(5, 10) {
                     // V2::norm, likewise (d > 0.5 > 0.001 here).
                     V2::new(gap.x / d, gap.y / d)
@@ -1142,6 +1231,10 @@ impl Sim {
                 h.u64(c.target as u64 | (c.galloping as u64) << 32);
                 h.v2(c.approach);
             }
+            for &w in &b.path {
+                h.v2(w);
+            }
+            h.u64(b.jam as u64);
         }
         for o in &self.officers {
             h.v2(o.pos);
