@@ -850,9 +850,10 @@ pub fn capture_drill(world: Arc<World>) -> Sim {
     sim.add_unit(Side::French, Arm::Cavalry, "2e Escadron, 5e Hussards", horse, dir, Formation::Column, 2, 60);
     let wait = on_land(&sim, tp + dir.scale(fxi(1_400)), tp);
     sim.add_unit(Side::Allied, Arm::Infantry, "Light Bn, KGL", wait, -dir, Formation::Line, 6, 60);
-    let provinces = crate::territory::provinces(&world, &towns);
     let purse = Purse { recruits: 0, money: 0, points: 0, merit: 0 };
-    sim.campaign = Some(Campaign { towns, purse: [purse; 2], think_ticks: HOUR, provinces, ..Campaign::default() });
+    let mut c = Campaign { towns, purse: [purse; 2], think_ticks: HOUR, ..Campaign::default() };
+    crate::territory::divide(&world, &mut c);
+    sim.campaign = Some(c);
     sim
 }
 
@@ -1002,8 +1003,9 @@ pub fn campaign_corps(
     }
     let purse = Purse { recruits: 600, money: 600, points: 2, merit: 0 };
     let homes = [Some(hf as u32), Some(ha as u32)];
-    let provinces = crate::territory::provinces(&world, &towns);
-    sim.campaign = Some(Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, homes, provinces, ..Campaign::default() });
+    let mut c = Campaign { towns, purse: [purse; 2], marshals, think_ticks: MARSHAL_H * HOUR, homes, ..Campaign::default() };
+    crate::territory::divide(&world, &mut c);
+    sim.campaign = Some(c);
     // M8: the marshals' orders ride as dispatches, each in two copies.
     sim.enable_dispatches(2);
     // M9: each corps has its baggage train, and the men their bread and shoes.

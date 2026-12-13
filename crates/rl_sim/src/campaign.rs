@@ -311,6 +311,12 @@ pub struct Campaign {
     pub provinces: Vec<crate::territory::Province>,
     /// (tick, province, new holder or none).
     pub province_events: Vec<(u64, u32, Option<Side>)>,
+    /// The island divided into regions (see `territory`), and which
+    /// region each place lies in.
+    pub regions: Vec<crate::territory::Region>,
+    pub region_map: std::sync::Arc<crate::territory::RegionGrid>,
+    /// (tick, region, new holder or none).
+    pub region_events: Vec<(u64, u32, Option<Side>)>,
 }
 
 impl Campaign {
@@ -445,13 +451,13 @@ impl Sim {
     pub(crate) fn campaign_step(&mut self) {
         let Some(c) = &self.campaign else { return };
         let think = c.think_ticks.max(1);
+        // Each minute: open country changes hands, provinces follow.
+        if self.tick.is_multiple_of(crate::operational::OP_TICKS) {
+            self.regions_step();
+        }
         if self.tick > 0 && self.tick.is_multiple_of(HOUR) {
             let hour = self.tick / HOUR;
             self.ownership_step();
-            let tick = self.tick;
-            if let Some(c) = self.campaign.as_mut() {
-                c.provinces_step(tick);
-            }
             self.economy_step(hour);
             self.supply_step();
             self.logistics_hour();
@@ -547,6 +553,11 @@ impl Sim {
                 for &k in &p.towns {
                     bonus[k as usize] = c.towns[k as usize].owner == Some(o);
                 }
+            }
+        }
+        for r in c.regions.iter().filter(|r| r.town.is_none()) {
+            if let Some(s) = r.owner {
+                c.purse[s.idx()].money += crate::territory::REGION_MONEY;
             }
         }
         for (k, t) in c.towns.iter_mut().enumerate() {

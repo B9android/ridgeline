@@ -1177,6 +1177,9 @@ impl Sim {
                 h.u64(t.fortified as u64);
                 h.u64(t.garrison as u64 | (t.raided as u64) << 20 | t.siege.map_or(0, |(s, h)| 1 | (s as u64) << 1 | (h as u64) << 2) << 32);
             }
+            for r in &c.regions {
+                h.u64(r.owner.map_or(9, |s| s as u64) | r.hold.map_or(0, |(s, m)| 1 | (s as u64) << 1 | (m as u64) << 2) << 4);
+            }
             for p in &c.purse {
                 h.u64(p.recruits as u64 | (p.money as u64) << 24 | (p.points as u64) << 48 | (p.merit as u64) << 58);
             }

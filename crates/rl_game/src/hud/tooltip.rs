@@ -218,6 +218,7 @@ fn ground(sim: &Sim, p: Vec2, shown: Option<Kind>, expanded: bool) -> Option<Tip
     let key = match shown? {
         Kind::Ground => "going",
         Kind::Supply => "forage",
+        Kind::Hold => return region(sim, p),
         _ => return None,
     };
     let at = V2::new(Fx::from_num(p.x), Fx::from_num(p.y));
@@ -244,6 +245,38 @@ fn ground(sim: &Sim, p: Vec2, shown: Option<Kind>, expanded: bool) -> Option<Tip
         t.lore(e, sim, expanded);
     }
     Some(t)
+}
+
+/// territory: the region under the cursor, who holds it, and why it is or
+/// is not changing hands.
+fn region(sim: &Sim, p: Vec2) -> Option<TipText> {
+    let c = sim.campaign.as_ref()?;
+    let k = c.region_map.at_m(p.x, p.y)?;
+    let r = &c.regions[k as usize];
+    let holder = r.owner.map_or("nobody".to_string(), |s| format!("the {}", side_name(s)));
+    let mut body = format!("Held by {holder} · {:.1} km²", r.km2());
+    if let Some(st) = sim.region_state(k)
+        && st != rl_sim::territory::RegionState::Quiet
+    {
+        body += &format!("\n{}", st.describe(side_name, |t| c.towns[t as usize].name.clone()));
+    }
+    if r.town.is_none() && r.owner != Some(PLAYER) {
+        body += &format!(
+            "\nTo take it: {} formed men or more, alone in it, for {} min",
+            rl_sim::territory::REGION_MIN_MEN,
+            r.take_minutes()
+        );
+    }
+    if let Some(pk) = r.province {
+        let pr = &c.provinces[pk as usize];
+        let ph = pr.owner.map_or("held by nobody".to_string(), |s| format!("held by the {}", side_name(s)));
+        body += &format!("\nIn {} ({ph})", pr.name);
+    }
+    let mut title = r.name.clone();
+    if let Some(ch) = title.get_mut(0..1) {
+        ch.make_ascii_uppercase();
+    }
+    Some(TipText { title, body, ..default() })
 }
 
 /// What the field shows under the cursor, and an id for it (so resting on

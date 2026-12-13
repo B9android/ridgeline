@@ -284,19 +284,20 @@ fn sync(
                 for p in &c.provinces {
                     let (lx, ly) = pct(p.centre.0 as f32, p.centre.1 as f32);
                     let ink = p.owner.map_or(ink_color(ink::INK).with_alpha(0.75), |o| side_color(o).with_alpha(0.95));
-                    let (needs_seat, more) = p.wanting(&c.towns, PLAYER);
+                    let (needs_seat, more) = p.wanting(&c.towns, &c.regions, PLAYER);
                     let tip = format!(
-                        "{}\n{} · {} towns\nHeld by whoever holds its seat, {}, and half its towns.{}",
+                        "{}\n{} · {} towns, {} regions\nHeld by whoever holds its seat, {}, and half its regions.{}",
                         p.name,
                         province_holder(p.owner),
                         p.towns.len(),
+                        p.regions.len(),
                         c.towns[p.seat as usize].name,
                         if p.owner == Some(PLAYER) {
                             format!("\nIts towns yield us {}% more coin.", rl_sim::territory::PROVINCE_MONEY_PCT)
                         } else if needs_seat {
-                            format!("\nWe need its seat{}.", if more > 0 { format!(" and {more} more") } else { String::new() })
+                            format!("\nWe need its seat{}.", if more > 0 { format!(" and {more} more regions") } else { String::new() })
                         } else {
-                            format!("\nWe need {more} more of its towns.")
+                            format!("\nWe need {more} more of its regions.")
                         }
                     );
                     m.spawn((
@@ -576,11 +577,13 @@ fn situation(
                 n => format!("{n} units reported, about {} men", thousands(seen)),
             }
         };
-        let (towns, provinces) = (c.towns_held(side), c.provinces_held(side));
+        let (towns, regions, provinces) = (c.towns_held(side), c.regions_held(side), c.provinces_held(side));
+        let s = |n: usize| if n == 1 { "" } else { "s" };
         out += &format!(
-            "{who}: {towns} town{} and {provinces} province{} held. {shown}.\n",
-            if towns == 1 { "" } else { "s" },
-            if provinces == 1 { "" } else { "s" }
+            "{who}: {towns} town{}, {regions} region{} and {provinces} province{} held. {shown}.\n",
+            s(towns),
+            s(regions),
+            s(provinces)
         );
     }
     if let Some(pol) = c.politics.as_ref() {
@@ -664,6 +667,54 @@ fn paint(
     chart.next = now + 0.25;
     let sim = &s.sim;
     let mut buf = chart.base.clone().expect("checked");
+    // territory: a wash over each region in its holder's colour, its border
+    // inked where the holders differ (and dotted between regions alike).
+    if let Some(c) = &sim.campaign
+        && !c.regions.is_empty()
+    {
+        let ids: Vec<u32> = (0..N * N)
+            .map(|k| {
+                let (x, y) = papermap::from_px(&sim.world, STYLE, (k % N) as f32 + 0.5, (k / N) as f32 + 0.5);
+                c.region_map.at_m(x, y).map_or(u32::MAX, |r| r)
+            })
+            .collect();
+        let tint = |r: u32| -> Option<[f32; 3]> {
+            let reg = c.regions.get(r as usize)?;
+            if reg.hold.is_some() {
+                return Some(c8(GILT));
+            }
+            reg.owner.map(|o| c8(side_color(o)))
+        };
+        for y in 0..N {
+            for x in 0..N {
+                let k = y * N + x;
+                let r = ids[k];
+                if r == u32::MAX {
+                    continue;
+                }
+                let right = if x + 1 < N { ids[k + 1] } else { r };
+                let down = if y + 1 < N { ids[k + N] } else { r };
+                let edge = (right != r && right != u32::MAX) || (down != r && down != u32::MAX);
+                let i = k * 4;
+                if edge {
+                    let owner = |q: u32| c.regions.get(q as usize).and_then(|g| g.owner);
+                    let front = owner(r) != owner(right) && right != r || owner(r) != owner(down) && down != r;
+                    if front || (x + y) % 3 == 0 {
+                        let a = if front { 0.85 } else { 0.35 };
+                        for ch in 0..3 {
+                            buf[i + ch] = (buf[i + ch] as f32 * (1.0 - a) + ink::INK[ch] * 255.0 * a) as u8;
+                        }
+                    }
+                    continue;
+                }
+                if let Some(t) = tint(r) {
+                    for ch in 0..3 {
+                        buf[i + ch] = (buf[i + ch] as f32 * 0.78 + t[ch] * 255.0 * 0.22) as u8;
+                    }
+                }
+            }
+        }
+    }
     let mut mark = |x: f32, y: f32, color: [f32; 3], w: f32, h: f32, hollow: bool, arm: Arm| {
         let (px, py) = papermap::to_px(&sim.world, STYLE, x, y);
         let (x0, y0, x1, y1) = (px - w, py - h, px + w, py + h);

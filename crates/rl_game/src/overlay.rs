@@ -130,9 +130,9 @@ impl Kind {
                 (KILLING, "Both: the killing ground"),
             ],
             Kind::Hold => &[
-                (OURS, "Ours: our towns, and ground where we are stronger"),
-                (THEIRS, "Theirs: their towns, and ground where they are"),
-                (INKED, "The inked line is the front"),
+                (OURS, "Ours: our towns and regions (in a battle: ground where we are stronger)"),
+                (THEIRS, "Theirs: their towns and regions"),
+                (INKED, "Inked: region borders; striped: being taken"),
             ],
             Kind::Command => &[
                 (EARSHOT, "Within the general's earshot: orders at once"),
@@ -316,6 +316,9 @@ struct Snapshot {
     towns: Vec<(Vec2, Option<bool>, bool)>,
     men: Vec<(Vec2, f32)>,
     hold_m: f32,
+    /// Hold, on campaign: the region grid, and each region's (held by us?,
+    /// being taken?).
+    regions: Option<(Arc<rl_sim::territory::RegionGrid>, Vec<(Option<bool>, bool)>)>,
     /// Command: headquarters, courier speed, earshot.
     hq: Vec2,
     courier: f32,
@@ -365,6 +368,7 @@ impl Snapshot {
             towns: Vec::new(),
             men: Vec::new(),
             hold_m: rl_sim::campaign::HOLD_M as f32,
+            regions: None,
             hq: v(sim.hq_pos(PLAYER)),
             courier: rules.courier_speed.to_num::<f32>().max(0.5),
             earshot: rl_sim::command::EARSHOT_M as f32,
@@ -437,6 +441,10 @@ impl Snapshot {
             Kind::Hold => {
                 if let Some(c) = &sim.campaign {
                     s.towns = c.towns.iter().map(|t| (v(t.pos), t.owner.map(|o| o == PLAYER), t.siege.is_some())).collect();
+                    if !c.regions.is_empty() {
+                        let held = c.regions.iter().map(|r| (r.owner.map(|o| o == PLAYER), r.hold.is_some())).collect();
+                        s.regions = Some((c.region_map.clone(), held));
+                    }
                 }
                 s.men = sim
                     .bns
@@ -582,6 +590,20 @@ impl Snapshot {
             Kind::Hold => {
                 if water {
                     return ([0; 3], 0, i32::MIN);
+                }
+                // territory: on campaign, the regions as they are held,
+                // each inked round; those being taken are striped.
+                if let Some((grid, held)) = &self.regions {
+                    let Some(k) = grid.at_m(p.x, p.y) else { return ([0; 3], 0, i32::MIN) };
+                    let (ours, taking) = held[k as usize];
+                    let class = 10 + k as i32;
+                    let striped = taking && (i + j) % 4 == 0;
+                    return match ours {
+                        _ if striped => (INKED, 170, class),
+                        Some(true) => (OURS, 105, class),
+                        Some(false) => (THEIRS, 105, class),
+                        None => (INKED, 18, class),
+                    };
                 }
                 for &(t, ours, siege) in &self.towns {
                     if t.distance_squared(p) < self.hold_m * self.hold_m {
@@ -776,6 +798,7 @@ mod tests {
             towns: vec![],
             men: vec![],
             hold_m: 800.0,
+            regions: None,
             hq: Vec2::new(1_000.0, 1_000.0),
             courier: 5.0,
             earshot: 150.0,

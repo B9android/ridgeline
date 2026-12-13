@@ -56,6 +56,7 @@ pub struct EventLog {
     morale: Vec<Morale>,
     towns: usize,
     provinces: usize,
+    regions: usize,
     captured: u64,
     in_contact: bool,
     /// polish: what was last seen of the quieter news (works dug, enemy
@@ -368,6 +369,19 @@ fn watch_events(mut s: ResMut<SimRes>, mut log: ResMut<EventLog>, mut hurry: Res
             });
         }
         log.provinces = c.province_events.len();
+        // Regions: told when they come to us or are lost to the enemy.
+        for &(_, k, side) in c.region_events.iter().skip(log.regions) {
+            let r = &c.regions[k as usize];
+            if r.town.is_some() {
+                continue; // the town's news says it
+            }
+            match side {
+                Some(s) if s == PLAYER => new.push(format!("We hold {}", r.name)),
+                Some(_) => new.push(format!("The enemy holds {}", r.name)),
+                None => {}
+            }
+        }
+        log.regions = c.region_events.len();
         for t in &c.towns {
             if t.owner == Some(PLAYER) && t.siege.is_some_and(|(w, h)| w != PLAYER && h == 1) {
                 new.push(format!("{} is under siege", t.name));
