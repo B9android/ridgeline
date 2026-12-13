@@ -126,6 +126,7 @@ pub struct Outcome {
 pub fn rejection_text(r: Rejection) -> &'static str {
     match r {
         Rejection::NoSuchUnit => "no such unit",
+        Rejection::NotTraining => "only on the training ground",
         Rejection::NoSuchWork => "no such work",
         Rejection::Locked => "your doctrines do not allow that yet",
         Rejection::BadGround => "works cannot go in water or marsh",

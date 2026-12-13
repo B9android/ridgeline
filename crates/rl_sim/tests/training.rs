@@ -9,18 +9,18 @@ use rl_sim::training::{self, Drill, men_in_deep_water, men_off_slots, men_overla
 use rl_sim::{Formation, Morale, Side, Sim, TICKS_PER_SEC, scenario, testkit};
 
 fn drill(d: Drill) -> Sim {
-    let world = testkit::world(1809, 12_288);
-    let mut sim = training::drill(world, d).unwrap_or_else(|| panic!("island 1809 has ground for {}", d.name()));
+    let mut sim = training::drill(training::ground(), d).unwrap_or_else(|| panic!("the training ground has ground for {}", d.name()));
     training::standard_orders(&mut sim);
     sim
 }
 
 #[test]
 fn every_drill_builds_and_loads_by_name() {
-    let world = testkit::world(1809, 12_288);
     for d in Drill::ALL {
-        let sim = scenario::by_name(world.clone(), "training", &[d.name().to_string()]);
-        assert!(sim.is_some(), "drill {} builds on island 1809", d.name());
+        let sim = scenario::by_name(training::ground(), "training", &[d.name().to_string()]);
+        assert!(sim.is_some(), "drill {} builds on the training ground", d.name());
+        // The drills still build on a generated island too.
+        assert!(training::drill(testkit::world(1809, 12_288), d).is_some(), "drill {} builds on island 1809", d.name());
         assert_eq!(Drill::parse(d.name()), Some(d));
     }
 }
@@ -158,3 +158,51 @@ fn volley_duel_reaches_a_decision() {
     assert!(fallen >= 20, "a line broke after only {fallen} men fell between them");
 }
 
+
+/// The practice tools: spawn units and dummies, set the hour and the sky,
+/// refill and remove; logged, so a save replays them; refused in a battle.
+#[test]
+fn practice_tools_work_save_and_are_refused_outside_training() {
+    use rl_sim::training::Practice;
+    use rl_sim::{Arm, Command, Rejection};
+    let mut sim = drill(Drill::Parade);
+    let start = sim.clone();
+    let at = sim.bns[0].pos + rl_core::V2::from_int(0, 300);
+    let facing = rl_core::V2::from_int(0, -1);
+    for kind in [Arm::Infantry, Arm::Cavalry, Arm::Artillery] {
+        sim.apply(Command::Practice(Practice::Spawn { side: Side::Allied, kind, at, facing })).expect("spawn");
+    }
+    sim.apply(Command::Practice(Practice::Dummy { at: at + rl_core::V2::from_int(300, 0), facing })).expect("dummy");
+    assert_eq!(sim.bns.len(), 5);
+    assert!(sim.is_dummy(4));
+    sim.apply(Command::Practice(Practice::Hour { hour: 19 })).expect("hour");
+    assert_eq!(sim.time_of_day_s() / 3600 % 24, 19);
+    sim.apply(Command::Practice(Practice::Sky { sky: 3 })).expect("rain");
+    training::run_until(&mut sim, 120, |_| false);
+    // A spawned foe fights: the French take fire; refilling makes them whole.
+    sim.apply(Command::Practice(Practice::Remove { bn: 2 })).expect("remove the guns");
+    assert_eq!(sim.bns[2].alive, 0);
+    training::run_until(&mut sim, 60, |_| false);
+    sim.apply(Command::Practice(Practice::Refill { bn: 0 })).expect("refill");
+    assert_eq!(sim.bns[0].alive, sim.bns[0].men);
+    assert_eq!(sim.bns[0].morale, Morale::Steady);
+    training::run_until(&mut sim, 5, |_| false);
+    // Saved and loaded, the log rebuilds the same state.
+    let save = rl_sim::save::Save {
+        scenario: "training".into(),
+        args: vec!["parade".into()],
+        world_seed: 1,
+        world_size_m: rl_world::training::SIZE_M,
+        tick: sim.tick,
+        hash: sim.hash(),
+        log: sim.log.clone(),
+    };
+    let text = save.to_text();
+    let back = rl_sim::save::Save::from_text(&text).expect("parses");
+    assert_eq!(back.log, sim.log);
+    let replayed = Sim::replay(start, &back.log, back.tick);
+    assert_eq!(replayed.hash(), sim.hash(), "a drill with practice tools replays exactly");
+    // In a battle the tools are refused.
+    let mut battle = scenario::duel(testkit::world(1809, 12_288), 1, Formation::Line, Formation::Line, 150, false);
+    assert_eq!(battle.apply(Command::Practice(Practice::Hour { hour: 5 })), Err(Rejection::NotTraining));
+}

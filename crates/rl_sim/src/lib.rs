@@ -283,6 +283,9 @@ pub enum Command {
     SetFire { bn: u32, mode: FireMode },
     /// M14: answer a demand from the government or a patron's mission.
     Answer { side: Side, task: u32, reply: politics::Reply },
+    /// The training ground's practice tools: spawn units, set the hour or
+    /// the sky, refill or remove a unit. Only on the training ground.
+    Practice(training::Practice),
 }
 
 /// What struck where (see [`Sim::impacts`]).
@@ -346,6 +349,8 @@ pub enum Rejection {
     TooFar,
     /// M14: no such demand or mission.
     NoSuchTask,
+    /// Practice tools work only on the training ground.
+    NotTraining,
 }
 
 #[derive(Clone, Debug)]
@@ -648,6 +653,7 @@ impl Sim {
             | Command::FormElites { side, .. } => Some(side),
             Command::Dress { bn: b, .. } | Command::ForcedMarch { bn: b, .. } | Command::IssueBread { bn: b } | Command::SetFire { bn: b, .. } => bn(b),
             Command::CutFollowers { side, .. } | Command::Answer { side, .. } => Some(side),
+            Command::Practice(_) => None,
         }
     }
 
@@ -735,6 +741,7 @@ impl Sim {
                 if self.can_issue_bread(bn) { Ok(()) } else { Err(Rejection::Locked) }
             }
             Command::Answer { side, task, reply } => self.check_answer(side, task, reply),
+            Command::Practice(p) => self.check_practice(p),
             Command::CutFollowers { side, train } => match self.logistics.trains.get(train as usize) {
                 Some(t) if t.side == side && t.followers && !t.taken => Ok(()),
                 _ => Err(Rejection::Locked),
@@ -805,6 +812,7 @@ impl Sim {
             }
             Command::CutFollowers { train, .. } => self.logistics.trains[train as usize].followers = false,
             Command::Answer { side, task, reply } => self.exec_answer(side, task, reply),
+            Command::Practice(p) => self.exec_practice(p),
             Command::Dress { bn, coat, facings, headgear } => {
                 if let Some(u) = self.custom.uniforms.get_mut(bn as usize) {
                     u.coat = coat;

@@ -10,13 +10,38 @@ So the units go through a training programme, the way a recruit did: the school 
 
 A drill that fails is kept in the tests with its criteria, marked `#[ignore = "known broken (TRAINING.md stage N): ..."]`, so `cargo test --release -p rl_sim --test training -- --include-ignored` always shows what is left. Fixing a mechanic means removing its `ignore`.
 
+## The training ground map
+
+The drills are fought on their own small map, laid by hand (`World::training_ground`, `crates/rl_world/src/training.rs`), so nothing but the mechanic under test is in the way:
+
+- 4 km square, level grass 20 m above the sea (no battle-scale undulations), ringed by a strip of sea and beach
+- the parade ground: open grass round the middle
+- a round pond, 240 m across, north of the parade ground
+- a river 24 m wide, too deep to wade, running north and south along the east side, with a stone bridge carrying a road over it in the south and a shallow ford in the north
+- a square wood in the west, a strip of ploughland and one of marsh in the south-west
+
+No towns, no other roads, no hills. The map is fixed, so a saved drill rebuilds it by name (`Save::world` knows the `training` scenario).
+
 ## How a drill is built
 
-A drill is a scenario on the real island (seed 1809 in the tests), not a special flat map, so a mechanic proven here works on the ground the game is played on. Sites are found by search: open ground for the parade and the range (`scenario::open_ground`), a pond with firm ground on both shores, a river with a bridge. Every drill uses the undrilled baseline army (no doctrines), so the numbers are the plain rules. The player's units are French and come first.
+Sites are found by search, so the drills also build on any generated island (the tests check seed 1809 too): open ground for the parade and the range (`scenario::open_ground`), a pond with firm ground on both shores, a river with a bridge. Every drill uses the undrilled baseline army (no doctrines), so the numbers are the plain rules. The player's units are French and come first.
+
+## Practice tools
+
+A second card on the right of the training ground holds the practice tools:
+
+- **Spawn**: our or enemy foot (a 600-man battalion), horse (4 squadrons of 120) or guns (6), or a row of straw men. Pick one, then click the ground (Shift keeps the tool; right-click stops). Ours face the way the camera looks, theirs face back
+- **Time of day**: dawn, morning, noon, dusk, night
+- **Weather**: step through clear, cloudy, overcast, rain, storm, snow and fog
+- **Refill and rally** the selected units (or all of ours): every man up, full cartridges, steady. **Remove** takes them off the field
+
+Each tool is a logged command (`Command::Practice`), so a drill with tools used still saves and replays to the same hash. The sim refuses them outside the training ground (`Rejection::NotTraining`).
 
 **The training dummy.** On the range the target is a row of straw men: a unit marked as a dummy in `Sim.training`. It carries no cartridges, never wavers, and balls that strike it are counted (`dummy_hits`) instead of felling men. So a battalion can fire all day at the same target, and the range card (rounds fired, hits, hit rate) measures its fire and reload with nothing else changing.
 
 ## Part I: the school of the soldier (one battalion)
+
+Figures for the passing drills were measured on island 1809; the training ground map gives the same pass or fail.
 
 | Stage | Drill | What it tests | Pass criteria | Status |
 |---|---|---|---|---|
@@ -31,7 +56,7 @@ A drill is a scenario on the real island (seed 1809 in the tests), not a special
 
 | Stage | Drill | What it tests | Pass criteria | Status |
 |---|---|---|---|---|
-| 6 | `passing` | Units do not walk through each other | Two friendly columns swap places head-on: they arrive, and at no moment do more than 10 men of one stand within 0.6 m of a man of the other | **Fails**: 391 men inside the other battalion's ranks |
+| 6 | `passing` | Units do not walk through each other | Two friendly columns swap places head-on: they arrive, and at no moment do more than 10 men of one stand within 0.6 m of a man of the other | **Fails**: 274 men inside the other battalion's ranks (391 on island 1809) |
 | 7 | `volley` | The musket duel | Two lines by volley at 150 m: one breaks within 20 min, after at least 20 men have fallen | **Passes**: decided in 206 s |
 | 8 | (next) | Legible combat | In the duel, the player can see who is firing, who is being hit and why a unit breaks: muzzle flashes per volley, men falling where the balls land, morale changes in the dispatches. Criteria to write with the read-out: every rout has a logged cause | To do |
 | 9 | (next) | Column against line, square against horse | The M1 and M2 exit tests, rebuilt as drills the player can watch (`scenario::duel`, `cavalry_vs`) | To do |

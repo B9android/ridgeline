@@ -171,7 +171,12 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
             }
             return sim;
         }
-        let world = std::sync::Arc::new(rl_world::World::generate_with(launch.world, launch.settings));
+        // The training ground has its own small map, laid by hand.
+        let world = if name == "training" {
+            std::sync::Arc::new(rl_world::World::training_ground())
+        } else {
+            std::sync::Arc::new(rl_world::World::generate_with(launch.world, launch.settings))
+        };
         let mut sim = if name == "training" {
             let drill = rl_sim::training::Drill::parse(&launch.drill)
                 .expect("--drill: parade, formations, range, pond, river, passing or volley");

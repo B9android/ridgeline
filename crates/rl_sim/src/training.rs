@@ -1,6 +1,7 @@
 //! The training ground: small drills that test one mechanic at a time.
 //!
-//! Each [`Drill`] is a tiny scenario on the real island: one battalion on a
+//! Each [`Drill`] is a tiny scenario on the training ground's own map
+//! ([`ground`]; `rl_world::training`), or on any island: one battalion on a
 //! parade ground, a firing range with an unkillable training dummy, a march
 //! round a pond, a river crossing, two battalions passing each other, a
 //! musket duel. Each has pass criteria written as tests
@@ -15,7 +16,13 @@ use crate::{Army, ClockParams, Command, FireMode, Formation, Side, Sim, SoldierS
 use rl_core::{Fx, ONE, StateHasher, V2, ZERO, fx, fxi};
 use rl_rules::Loadout;
 use rl_world::{Ground, World};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// The training ground's map (`World::training_ground`), laid once and shared.
+pub fn ground() -> Arc<World> {
+    static GROUND: OnceLock<Arc<World>> = OnceLock::new();
+    GROUND.get_or_init(|| Arc::new(World::training_ground())).clone()
+}
 
 /// One drill on the training ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -360,4 +367,152 @@ pub fn run_until(sim: &mut Sim, max_s: i64, mut done: impl FnMut(&Sim) -> bool) 
         sim.step();
     }
     None
+}
+
+/// Practice tools: what the training ground lets the player do that a
+/// battle does not. Logged commands like any other, so a drill with tools
+/// used still saves and replays exactly. Refused outside the training
+/// ground (`Rejection::NotTraining`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Practice {
+    /// Put a fresh unit on the field: a battalion of foot (600 men in
+    /// line), a regiment of horse (4 squadrons of 120) or a battery (6 guns).
+    Spawn { side: Side, kind: crate::Arm, at: V2, facing: V2 },
+    /// Put up a row of straw men: a training dummy of 600 in line.
+    Dummy { at: V2, facing: V2 },
+    /// Set the clock to this hour of the same day (0 to 23).
+    Hour { hour: u8 },
+    /// Hold this sky (`weather::Sky::ALL[sky]`).
+    Sky { sky: u8 },
+    /// Every man of the unit back on his feet with full cartridges, the unit
+    /// steady and in good order.
+    Refill { bn: u32 },
+    /// Take the unit off the field.
+    Remove { bn: u32 },
+}
+
+impl Practice {
+    /// The text a save writes (after `practice `).
+    pub fn encode(&self) -> String {
+        let v = |p: V2| format!("{} {}", p.x.to_bits(), p.y.to_bits());
+        match *self {
+            Practice::Spawn { side, kind, at, facing } => format!("spawn {} {} {} {}", side as u8, kind as u8, v(at), v(facing)),
+            Practice::Dummy { at, facing } => format!("dummy {} {}", v(at), v(facing)),
+            Practice::Hour { hour } => format!("hour {hour}"),
+            Practice::Sky { sky } => format!("sky {sky}"),
+            Practice::Refill { bn } => format!("refill {bn}"),
+            Practice::Remove { bn } => format!("remove {bn}"),
+        }
+    }
+
+    /// Read what `encode` wrote.
+    pub fn decode(words: &[&str]) -> Option<Practice> {
+        let n = |i: usize| words.get(i)?.parse::<i64>().ok();
+        let v = |i: usize| Some(V2::new(Fx::from_bits(n(i)?), Fx::from_bits(n(i + 1)?)));
+        let side = |i: usize| match n(i)? {
+            0 => Some(Side::French),
+            1 => Some(Side::Allied),
+            _ => None,
+        };
+        let kind = |i: usize| match n(i)? {
+            0 => Some(crate::Arm::Infantry),
+            1 => Some(crate::Arm::Cavalry),
+            2 => Some(crate::Arm::Artillery),
+            _ => None,
+        };
+        Some(match *words.first()? {
+            "spawn" => Practice::Spawn { side: side(1)?, kind: kind(2)?, at: v(3)?, facing: v(5)? },
+            "dummy" => Practice::Dummy { at: v(1)?, facing: v(3)? },
+            "hour" => Practice::Hour { hour: n(1)?.try_into().ok()? },
+            "sky" => Practice::Sky { sky: n(1)?.try_into().ok()? },
+            "refill" => Practice::Refill { bn: n(1)?.try_into().ok()? },
+            "remove" => Practice::Remove { bn: n(1)?.try_into().ok()? },
+            _ => return None,
+        })
+    }
+}
+
+impl Sim {
+    pub(crate) fn check_practice(&self, p: Practice) -> Result<(), crate::Rejection> {
+        use crate::Rejection;
+        if self.training.is_none() {
+            return Err(Rejection::NotTraining);
+        }
+        match p {
+            Practice::Refill { bn } | Practice::Remove { bn } if bn as usize >= self.bns.len() => Err(Rejection::NoSuchUnit),
+            Practice::Hour { hour } if hour > 23 => Err(Rejection::NotTraining),
+            Practice::Sky { sky } if sky as usize >= crate::weather::Sky::ALL.len() => Err(Rejection::NotTraining),
+            Practice::Spawn { at, .. } | Practice::Dummy { at, .. } if deep_water(&self.world, at) => Err(Rejection::BadGround),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn exec_practice(&mut self, p: Practice) {
+        use crate::Arm;
+        match p {
+            Practice::Spawn { side, kind, at, facing } => {
+                let n = self.bns.iter().filter(|b| b.side == side && b.kind == kind).count() + 1;
+                let ord = crate::ordinal(n);
+                let (name, companies, per) = match (kind, side) {
+                    (Arm::Infantry, Side::French) => (format!("{ord} Bataillon"), 6, 100),
+                    (Arm::Infantry, Side::Allied) => (format!("{ord} Battalion of Foot"), 6, 100),
+                    (Arm::Cavalry, Side::French) => (format!("{ord} Hussards"), 4, 120),
+                    (Arm::Cavalry, Side::Allied) => (format!("{ord} Light Dragoons"), 4, 120),
+                    (Arm::Artillery, Side::French) => (format!("{ord} Batterie"), 6, 8),
+                    (Arm::Artillery, Side::Allied) => (format!("{ord} Battery"), 6, 8),
+                };
+                self.add_unit(side, kind, &name, at, facing, Formation::Line, companies, per);
+            }
+            Practice::Dummy { at, facing } => {
+                let id = self.add_battalion(Side::Allied, "Training dummies", at, facing, Formation::Line, 6, 100);
+                self.make_dummy(id);
+            }
+            Practice::Hour { hour } => {
+                let now = self.time_of_day_s();
+                let day = now - now.rem_euclid(86_400);
+                self.clock.start_s = day + hour as i64 * 3600 - self.tick as i64 / crate::TICKS_PER_SEC;
+            }
+            Practice::Sky { sky } => self.enable_weather(Some(crate::weather::Sky::ALL[sky as usize])),
+            Practice::Refill { bn } => {
+                let dummy = self.is_dummy(bn as usize);
+                let b = &self.bns[bn as usize];
+                let (first, men, side, kind, per) = (b.first as usize, b.men as usize, b.side, b.kind, b.slots.per_company);
+                let full = self.rules(side).cartridges as u16;
+                for k in first..first + men {
+                    if self.soldiers.state[k] == SoldierState::Down {
+                        self.soldiers.state[k] = SoldierState::Ok;
+                    }
+                    self.soldiers.reload[k] = 0;
+                    self.soldiers.ammo[k] = match kind {
+                        _ if dummy => 0,
+                        Arm::Infantry => full,
+                        Arm::Artillery if (k - first) as u32 % per == 0 => crate::artillery::GUN_ROUNDS,
+                        _ => self.soldiers.ammo[k],
+                    };
+                }
+                let alive = (first..first + men).filter(|&k| self.soldiers.state[k] == SoldierState::Ok).count() as u32;
+                let b = &mut self.bns[bn as usize];
+                b.alive = alive;
+                b.closed = alive;
+                b.resolve = ONE;
+                b.cohesion = fx(9, 10);
+                b.suppression = ZERO;
+                b.morale = crate::Morale::Steady;
+                b.charge = None;
+                b.dest = None;
+            }
+            Practice::Remove { bn } => {
+                let b = &self.bns[bn as usize];
+                let (first, men) = (b.first as usize, b.men as usize);
+                for k in first..first + men {
+                    self.soldiers.state[k] = SoldierState::Gone;
+                }
+                let b = &mut self.bns[bn as usize];
+                b.alive = 0;
+                b.dest = None;
+                b.charge = None;
+                b.target = None;
+            }
+        }
+    }
 }

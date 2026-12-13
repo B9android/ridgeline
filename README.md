@@ -45,7 +45,7 @@ On Linux, Bevy needs `libasound2-dev`, `libudev-dev`, `libwayland-dev` and `libx
 | `--cam-dist M` / `--cam-pitch R` / `--cam-yaw R` | Starting camera |
 | `--focus N` | Unit the camera starts on (0-3 Allied, 4-9 French; default 5) |
 | `--auto` | The French general attacks at once instead of waiting for your orders |
-| `--scenario training --drill D` | The training ground (`docs/TRAINING.md`): one drill on its own, to test one mechanic. `D` is `parade`, `formations`, `range` (a battalion against unkillable training dummies), `pond`, `river`, `passing` or `volley`. Also in the menu under A Single Battle |
+| `--scenario training --drill D` | The training ground (`docs/TRAINING.md`): one drill on its own map, to test one mechanic, with practice tools (spawn units of either side, set the hour and the weather, refill or remove units). `D` is `parade`, `formations`, `range` (a battalion against unkillable training dummies), `pond`, `river`, `passing` or `volley`. Also in the menu under A Single Battle |
 | `--scenario march` | Two corps leave towns at either end of the longest road and meet (try `--advance 7200` and x512 speed) |
 | `--scenario campaign` | A campaign on the whole island: each side a corps, a home town and a marshal. `--french P --allied P` pick the doctrine paths (`fire`, `shock`, `guns`; default shock against guns); `--play` gives you the French instead of their marshal. Try x2048 speed and the map zoom |
 | `--load file` | Resume a saved game (F5 writes `ridgeline.save`) |
