@@ -138,7 +138,8 @@ fn sync_couriers(
         tr.translation = to3(&origin, x, y, w.height_f32(x, y));
         tr.rotation = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation;
     }
-    for (i, c) in couriers.iter().enumerate().filter(|(i, _)| !have[*i]) {
+    // The enemy's riders are seen only when the whole field is.
+    for (i, c) in couriers.iter().enumerate().filter(|(i, c)| !have[*i] && (c.side == crate::input::PLAYER || s.fog.is_empty())) {
         let (x, y) = c.pos.to_f32();
         commands.spawn((
             Rider(i),

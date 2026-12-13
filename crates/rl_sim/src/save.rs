@@ -125,6 +125,8 @@ pub fn encode(c: &Command) -> String {
             };
             format!("send {} {bn} {d}", side(s))
         }
+        Command::Ride { officer, to: Some(p) } => format!("ride {officer} {}", v(p)),
+        Command::Ride { officer, to: None } => format!("ride {officer} back"),
         Command::SetIntent { officer, intent } => match intent {
             Intent::Hold { at, facing, dig } => format!("intent {officer} hold {} {} {}", v(at), v(facing), dig as u8),
             Intent::Attack { objective } => format!("intent {officer} attack {}", v(objective)),
@@ -160,6 +162,9 @@ impl<'a> Toks<'a> {
         let w = self.t.get(self.i).copied().ok_or(ParseError("command too short".into()))?;
         self.i += 1;
         Ok(w)
+    }
+    fn peek_word(&self) -> Option<&'a str> {
+        self.t.get(self.i).copied()
     }
     fn n<T: std::str::FromStr>(&mut self) -> Result<T, ParseError> {
         let w = self.word()?;
@@ -222,6 +227,16 @@ pub fn decode(t: &[&str]) -> Result<Command, ParseError> {
                 i => return Err(ParseError(format!("bad intent '{i}'"))),
             };
             Command::SetIntent { officer, intent }
+        }
+        "ride" => {
+            let officer = k.n()?;
+            let to = if k.peek_word() == Some("back") {
+                k.word()?;
+                None
+            } else {
+                Some(k.v2()?)
+            };
+            Command::Ride { officer, to }
         }
         "road" => Command::RoadMarch { bn: k.n()?, to: k.v2()?, spot: k.v2()?, facing: k.v2()? },
         "build" => {
@@ -305,6 +320,8 @@ mod tests {
             Command::Send { side: Side::French, bn: 7, directive: Directive::Form(Formation::Column) },
             Command::SetIntent { officer: 0, intent: Intent::Hold { at: p, facing: p, dig: true } },
             Command::SetIntent { officer: 1, intent: Intent::Attack { objective: p } },
+            Command::Ride { officer: 0, to: Some(p) },
+            Command::Ride { officer: 1, to: None },
             Command::RoadMarch { bn: 8, to: p, spot: p, facing: p },
             Command::Build { side: Side::Allied, town: 2, building: Building::Academy },
             Command::Raise { side: Side::French, town: 0, kind: Arm::Artillery },

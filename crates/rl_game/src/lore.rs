@@ -198,6 +198,14 @@ pub static ENTRIES: &[Entry] = &[
         "Commanders-in-chief rarely handled battalions. They told a corps or division commander what to achieve, and trusted him with how."
     ),
     e!(
+        "general",
+        Orders,
+        "The General",
+        "Your general rides where you send him (Z) and back to his men (X).",
+        "Men within 300 m of their general take fire better and rally sooner, even running men with the enemy close. Within 250 m of the enemy he can be hit: wounded, his staff works at half pace; fallen, slower still, and his presence is gone.",
+        "Ney had five horses shot under him at Waterloo; Lannes fell at Aspern. A marshal's place was where the men could see him, and it cost them."
+    ),
+    e!(
         "holdline",
         Orders,
         "Hold and Dig",

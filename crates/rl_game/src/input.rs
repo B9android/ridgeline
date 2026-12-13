@@ -227,6 +227,9 @@ fn build_orders(
 /// L: the general holds a line through the cursor and digs in.
 /// K: the cavalry charge the enemy unit nearest the cursor.
 /// G: the guns move up to the cursor.
+/// Z: the general rides to the cursor and stays there; X: he rides back
+/// behind his men. Where he stands, men within 300 m take heart, and close
+/// to the enemy he can be hit.
 fn intent_orders(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
@@ -238,7 +241,12 @@ fn intent_orders(
     mut notice: ResMut<crate::hud::Notice>,
 ) {
     let refusal = &mut notice.0;
-    let pressed = [KeyCode::KeyJ, KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyG, KeyCode::KeyM].into_iter().find(|&k| keys.just_pressed(k));
+    if keys.just_pressed(KeyCode::KeyX)
+        && let Some(officer) = s.sim.officers.iter().find(|o| o.side == PLAYER).map(|o| o.id)
+    {
+        orders.write(Order::Sim(Command::Ride { officer, to: None }));
+    }
+    let pressed = [KeyCode::KeyJ, KeyCode::KeyL, KeyCode::KeyK, KeyCode::KeyG, KeyCode::KeyM, KeyCode::KeyZ].into_iter().find(|&k| keys.just_pressed(k));
     let Some(key) = pressed else { return };
     let Some((x, y)) = cursor_ground(&windows, &cams, &s.sim.world, &origin) else { return };
     let at = V2::from_int(x as i64, y as i64);
@@ -247,6 +255,11 @@ fn intent_orders(
     // K and G go to the selected horse or guns, else to all of them.
     let of_kind = |k: Arm| ordered_units(&s, &sel, &[k]);
     match key {
+        KeyCode::KeyZ => {
+            if let Some(officer) = general {
+                orders.write(Order::Sim(Command::Ride { officer, to: Some(at) }));
+            }
+        }
         KeyCode::KeyJ => {
             if let Some(officer) = general {
                 orders.write(Order::Sim(Command::SetIntent { officer, intent: Intent::Attack { objective: at } }));
@@ -254,7 +267,8 @@ fn intent_orders(
         }
         KeyCode::KeyL => {
             if let Some(officer) = general {
-                let enemy = sim.bns.iter().filter(|b| b.side != PLAYER).map(|b| b.pos).min_by_key(|p| p.dist(at));
+                // Face the nearest enemy headquarters knows of.
+                let enemy = sim.belief[PLAYER.idx()].iter().map(|c| c.pos).min_by_key(|p| p.dist(at));
                 let facing = enemy.map_or(sim.bns[0].facing, |e| (e - at).norm());
                 orders.write(Order::Sim(Command::SetIntent { officer, intent: Intent::Hold { at, facing, dig: true } }));
             }

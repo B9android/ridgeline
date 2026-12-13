@@ -9,7 +9,7 @@
 //! (or all foot) | 1/2/3 line/column/square | V fire at will, by volley, by rank |
 //! B cycle blueprints, left-click place (nearest French battalion digs it) |
 //! J attack and L hold-and-dig (the general's intent, at the cursor) |
-//! K cavalry charge | G guns forward | H halt | Shift: orders at once (easier command modes) |
+//! K cavalry charge | G guns forward | H halt | Z the general rides to the cursor, X back to his men | Shift: orders at once (easier command modes) |
 //! Space pause | +/- time compression | T tilt-shift on/off.
 //! Art styles (optional shaders, low poly by default): Esc, Art style.
 //! Training ground (`--scenario training --drill range`): one drill on its
@@ -40,6 +40,7 @@ mod effects;
 mod fire;
 mod hud;
 mod fog;
+mod general;
 mod input;
 mod landmarks;
 mod life;
@@ -282,7 +283,7 @@ impl Plugin for RidgelinePlugin {
             .add_plugins(overlay::OverlayPlugin)
             .add_plugins(version::VersionPlugin)
             .add_plugins(training::TrainingPlugin)
-            .add_plugins(fog::FogPlugin);
+            .add_plugins((fog::FogPlugin, general::GeneralPlugin));
     }
 }
 

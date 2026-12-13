@@ -53,7 +53,31 @@ pub struct Officer {
     pub sent: Vec<Option<Directive>>,
     /// Works he has placed for each unit.
     pub works: Vec<Vec<u32>>,
+    /// Slice 1: where he has been sent to stand ([`crate::Command::Ride`]);
+    /// `None`: he rides behind the centre of his command.
+    pub post: Option<V2>,
+    /// Whether he has been hit. A hurt officer's staff carries on, slower,
+    /// and his presence no longer steadies the men.
+    pub hurt: Hurt,
 }
+
+/// An officer's state after the enemy's fire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hurt {
+    #[default]
+    Fit = 0,
+    Wounded = 1,
+    Fallen = 2,
+}
+
+/// Slice 1: battalions within this distance of a fit officer of their side
+/// feel his presence: they take fire a little better and rally sooner.
+pub const PRESENCE_M: i64 = 300;
+/// An officer this close to formed enemy troops is under fire.
+pub const DANGER_M: i64 = 250;
+/// Chance per second, per mille, that an officer under fire is hit.
+pub const HIT_PER_S_PM: i64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Courier {
@@ -117,6 +141,8 @@ impl Sim {
             next_think: 0,
             sent: vec![None; n],
             works: vec![Vec::new(); n],
+            post: None,
+            hurt: Hurt::Fit,
         });
         id
     }
@@ -291,7 +317,11 @@ impl Sim {
             // Ride 60 m behind the centre of the units still standing.
             let off = &self.officers[o];
             let live: Vec<&crate::Battalion> = off.units.iter().map(|&u| &self.bns[u as usize]).filter(|b| b.alive > 0).collect();
-            if !live.is_empty() {
+            if let Some(post) = off.post {
+                // Sent to a post: he rides there and stays.
+                let speed = self.rules(off.side).courier_speed;
+                self.officers[o].pos = self.officers[o].pos.approach(post, speed * self.dtk());
+            } else if !live.is_empty() {
                 let n = fxi(live.len() as i64);
                 let c = live.iter().fold(V2::ZERO, |a, b| a + b.pos.scale(ONE / n));
                 let f = live.iter().fold(V2::ZERO, |a, b| a + b.facing).norm();
@@ -299,11 +329,45 @@ impl Sim {
                 let speed = self.rules(off.side).courier_speed;
                 self.officers[o].pos = self.officers[o].pos.approach(spot, speed * self.dtk());
             }
+            if self.tick.is_multiple_of(TICKS_PER_SEC as u64) {
+                self.officer_risk(o);
+            }
             if self.tick >= self.officers[o].next_think {
                 self.officers[o].next_think = self.tick + (THINK_S * TICKS_PER_SEC) as u64;
                 self.think(o);
             }
         }
+    }
+
+    /// Once a second: an officer close to formed enemy troops may be hit.
+    /// Each hit doubles the time his staff takes; a second hit, or one in
+    /// three, kills him. The men lose his presence either way. The draw is a hash of the seed,
+    /// the officer and the second, so it needs no stored generator.
+    fn officer_risk(&mut self, o: usize) {
+        let off = &self.officers[o];
+        if off.hurt == Hurt::Fallen {
+            return;
+        }
+        let danger = fxi(DANGER_M);
+        let under_fire = self.bns.iter().any(|e| e.side != off.side && e.alive > 0 && e.morale != Morale::Routing && !e.aggregated && e.pos.within(off.pos, danger));
+        if !under_fire {
+            return;
+        }
+        let draw = rl_core::mix64(rl_core::stream_seed(self.seed, rl_core::Stream::Command, 0x6E4E_0000 + o as u64) ^ self.tick);
+        if draw % 1000 >= HIT_PER_S_PM as u64 {
+            return;
+        }
+        // One hit in three is mortal; a wounded man hit again falls.
+        let mortal = (draw / 1000) % 3 == 0;
+        let off = &mut self.officers[o];
+        off.hurt = if mortal || off.hurt == Hurt::Wounded { Hurt::Fallen } else { Hurt::Wounded };
+        // His staff carries on without him, more slowly with each blow.
+        off.staff_s *= 2;
+    }
+
+    /// Whether a fit officer of `side` is within presence of `pos`.
+    pub fn in_presence(&self, side: Side, pos: V2) -> bool {
+        self.officers.iter().any(|o| o.side == side && o.hurt == Hurt::Fit && o.pos.within(pos, fxi(PRESENCE_M)))
     }
 
     /// Give an officer a new intent. His staff need time before orders flow.

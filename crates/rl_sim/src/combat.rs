@@ -443,6 +443,9 @@ impl Sim {
             }
             let shelter = self.bns[i].shelter;
             let (stress_k, rally_k) = (self.custom.stress(i), self.custom.rally(i));
+            // Slice 1: a fit general close by steadies the men.
+            let presence = self.in_presence(self.bns[i].side, self.bns[i].pos);
+            let (stress_k, rally_k) = if presence { (stress_k * fx(85, 100), rally_k * fx(3, 2)) } else { (stress_k, rally_k) };
             let b = &mut self.bns[i];
             let alive = fxi(b.alive.max(1) as i64);
             // Men behind earthworks feel the fire less: a trench is a comfort.
@@ -465,7 +468,12 @@ impl Sim {
             }
             // Men only steady once the fire has stopped for a minute.
             if self.tick.saturating_sub(b.last_fire_in) > 60 * TICKS_PER_SEC as u64 && b.suppression < fx(5, 100) {
-                let rate = if b.morale == Morale::Routing && enemy_near { ZERO } else { fx(3, 1000) };
+                // Running men with the enemy close rally only round their general.
+                let rate = match (b.morale == Morale::Routing && enemy_near, presence) {
+                    (true, false) => ZERO,
+                    (true, true) => fx(15, 10000),
+                    _ => fx(3, 1000),
+                };
                 d_r += rate * rally_k * secs;
             }
             b.resolve = (b.resolve + d_r).clamp(ZERO, ONE);

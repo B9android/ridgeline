@@ -41,7 +41,7 @@ The numbered milestones (M12 to M33) stay as the catalogue of what could be buil
 ## Known first steps (slice 1)
 
 - ~~Decide the command model~~ and ~~show the player headquarters' belief~~: done. Settings, Command chooses "As the general" (default: orders ride, the enemy shown only where the general or men in contact see it, reports as rings), "With the staff" or "All-seeing" (both allow Shift for the general's eye). See `crates/rl_game/src/fog.rs`.
-- The general on the field: a figure with a position, a presence radius and a risk.
+- ~~The general on the field~~: done. Z sends him to a post, X brings him back; men within 300 m take fire better and rally sooner; within 250 m of the enemy he can be wounded or fall (`rl_sim/src/command.rs`, `rl_game/src/general.rs`).
 - One earshot distance (it is 150 m in `command.rs` and 300 m in `dispatch.rs`).
 - A battle result screen with the reason the battle ended.
 - Save versioning: record which sim wrote a save, so an old save fails with a message instead of a hash mismatch.
