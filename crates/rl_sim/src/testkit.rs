@@ -94,9 +94,22 @@ pub mod golden {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.txt"))
     }
 
-    /// Format checkpoints as the file stores them.
+    /// Format checkpoints as the file stores them, after the sim version
+    /// they were blessed on.
     pub fn to_text(points: &[(String, u64)]) -> String {
-        points.iter().map(|(l, h)| format!("{l} {h:016x}\n")).collect()
+        let mut s = format!("sim {}\n", crate::save::SIM_VERSION);
+        s.extend(points.iter().map(|(l, h)| format!("{l} {h:016x}\n")));
+        s
+    }
+
+    /// The sim version a golden file was blessed on (1: before files said).
+    fn version(text: &str) -> u32 {
+        text.lines().next().and_then(|l| l.strip_prefix("sim ")).and_then(|v| v.parse().ok()).unwrap_or(1)
+    }
+
+    /// The checkpoint lines alone.
+    fn checkpoints(text: &str) -> Vec<&str> {
+        text.lines().filter(|l| !l.starts_with("sim ")).collect()
     }
 
     /// Check `points` against `tests/golden/<name>.txt`, or write it when
@@ -106,6 +119,17 @@ pub mod golden {
         let text = to_text(points);
         let bless = std::env::var_os("RIDGELINE_BLESS").is_some();
         let old = std::fs::read_to_string(&p).ok();
+        if bless
+            && let Some(old) = &old
+            && checkpoints(old) != checkpoints(&text)
+            && version(old) == crate::save::SIM_VERSION
+        {
+            panic!(
+                "golden hashes for `{name}` changed, but save::SIM_VERSION is still {}.\n\
+                 Bump it (saves from the old sim would play out differently) and re-bless again.",
+                crate::save::SIM_VERSION
+            );
+        }
         if bless || old.is_none() {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, &text).unwrap();

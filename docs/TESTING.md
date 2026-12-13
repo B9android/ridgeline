@@ -39,6 +39,7 @@ Long runs are for **milestone exit checks and balance sign-off**, not for catchi
   RIDGELINE_BLESS=1 cargo test --release -p rl_sim --test golden
   ```
 
+  First bump `SIM_VERSION` in `crates/rl_sim/src/save.rs`: saves from the old sim would play out differently, so the game refuses them with a message instead of loading a different battle. The golden check won't re-bless changed hashes until the version is bumped (once per PR is enough).
   Say in the PR why they moved. Two PRs that both re-bless will conflict on these files. That is intended: rebase, re-run with `RIDGELINE_BLESS=1`, and commit.
 - They also prove determinism: a twin run that would diverge after hours shows up here as a mismatch at the checkpoint where it happens.
 

@@ -513,6 +513,10 @@ fn campaign(args: &[String]) {
     let (mut sim, args_used) = if let Some(path) = args.windows(2).find(|w| w[0] == "--load").map(|w| w[1].clone()) {
         let text = std::fs::read_to_string(&path).expect("read save");
         let save = Save::from_text(&text).expect("parse save");
+        if let Some(why) = save.refusal() {
+            eprintln!("{path}: {why}");
+            std::process::exit(1);
+        }
         let world = Arc::new(save.world());
         let t = Instant::now();
         let sim = scenario::load(world, &save).expect("load save");
@@ -559,6 +563,7 @@ fn campaign(args: &[String]) {
     println!("{days} days in {:.1} s; hash {:016x}", t.elapsed().as_secs_f64(), sim.hash());
     if let Some(path) = args.windows(2).find(|w| w[0] == "--save").map(|w| w[1].clone()) {
         let save = Save {
+            sim: rl_sim::save::SIM_VERSION,
             scenario: "campaign".into(),
             args: args_used,
             world_seed: sim.world.params.seed,
@@ -680,6 +685,7 @@ fn oob(args: &[String]) {
             );
             if let Some(path) = word("--save") {
                 let save = Save {
+                    sim: rl_sim::save::SIM_VERSION,
                     scenario: "oob".into(),
                     args: vec![o.to_arg()],
                     world_seed: sim.world.params.seed,

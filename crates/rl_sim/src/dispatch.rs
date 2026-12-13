@@ -23,8 +23,11 @@ use crate::command::Contact;
 use crate::{Arm, Command, Morale, Side, Sim, TICKS_PER_SEC};
 use rl_core::{Fx, Rng, StateHasher, Stream, V2, fx, fxi, stream_seed};
 
-/// Within this distance of headquarters an order is given in person.
-pub const EARSHOT_M: i64 = 300;
+/// Within this distance of a marshal's headquarters an order is given in
+/// person: an aide rides it over in moments, so it needs no written
+/// dispatch. Not the same as [`crate::command::EARSHOT_M`] (150 m), the
+/// reach of a general's own voice on the battlefield.
+pub const IN_PERSON_M: i64 = 300;
 /// A rider within this distance of formed enemy troops may be taken.
 pub const DANGER_M: i64 = 400;
 /// Chance per second of being taken in danger, per mille (horse near: x3).
@@ -124,7 +127,7 @@ impl Sim {
         }
         let unit = unit_of(&cmd);
         match unit {
-            Some(bn) if self.dispatch.enabled && self.bns[bn as usize].pos.dist(hq) > fxi(EARSHOT_M) => {
+            Some(bn) if self.dispatch.enabled && self.bns[bn as usize].pos.dist(hq) > fxi(IN_PERSON_M) => {
                 let order = self.dispatch.next_order;
                 self.dispatch.next_order += 1;
                 let target = self.bns[bn as usize].pos;

@@ -194,4 +194,5 @@ What it does to the fighting:
 
 - **Command modes** (Settings, Command). *As the general* (default): the enemy is shown only where the general sees it or close to our own men; the rest is headquarters' reports (fading rings on the ground, the survey map, "reported" numbers). Orders ride or are spoken. *With the staff* and *All-seeing* show more and allow Shift for orders at once.
 - **The general on the field.** He and two aides ride on the field. Z sends him to a post, X brings him back. Battalions within 300 m of a fit general take 15% less stress and rally half again as fast; running men with the enemy close rally only round him. Within 250 m of formed enemy troops he is hit at 2 in 1,000 a second: wounded, his staff takes twice as long; a second hit, or one in three, kills him. Both sides' generals follow the same rules.
-
+- **The result** says when a general was wounded or fell.
+- **Saves** record the sim version (`save::SIM_VERSION`); a save from another version is listed with the reason and not loaded. The golden check refuses to re-bless until the version is bumped.

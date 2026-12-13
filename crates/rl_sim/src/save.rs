@@ -15,6 +15,14 @@ use std::fmt::Write as _;
 
 pub const MAGIC: &str = "ridgeline-save 1";
 
+/// Which sim a save was played on. A save is its command log, replayed
+/// through the sim, so a save from another sim would play out differently:
+/// it is refused with a message rather than loaded into a different battle.
+/// Bump this whenever the golden hashes are re-blessed (the golden check
+/// refuses to re-bless until it is bumped). Saves written before this line
+/// existed read as sim 1.
+pub const SIM_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Save {
     /// Scenario name and arguments, as `scenario::by_name` takes them.
@@ -22,6 +30,8 @@ pub struct Save {
     pub args: Vec<String>,
     pub world_seed: u64,
     pub world_size_m: i64,
+    /// The [`SIM_VERSION`] it was played on (1: written before saves said).
+    pub sim: u32,
     pub tick: u64,
     /// State hash at `tick`, to check a load.
     pub hash: u64,
@@ -32,6 +42,24 @@ pub struct Save {
 pub struct ParseError(pub String);
 
 impl Save {
+    /// Whether this build can resume it: played on this build's sim.
+    pub fn playable(&self) -> bool {
+        self.sim == SIM_VERSION
+    }
+
+    /// Why it can't be resumed, in words for the player, if it can't.
+    pub fn refusal(&self) -> Option<String> {
+        (!self.playable()).then(|| {
+            format!(
+                "This save was played on an {} version of Ridgeline (battle rules {}, this one has {}). \
+                 Its orders would play out differently now, so it can't be resumed.",
+                if self.sim < SIM_VERSION { "older" } else { "newer" },
+                self.sim,
+                SIM_VERSION
+            )
+        })
+    }
+
     /// The island this save was played on: its seed and size, shaped by the
     /// `world=<settings>` argument when the player shaped it.
     pub fn world(&self) -> rl_world::World {
@@ -46,6 +74,7 @@ impl Save {
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         let _ = writeln!(s, "{MAGIC}");
+        let _ = writeln!(s, "sim {}", self.sim);
         let _ = writeln!(s, "scenario {} {}", self.scenario, self.args.join(" "));
         let _ = writeln!(s, "world {} {}", self.world_seed, self.world_size_m);
         let _ = writeln!(s, "tick {} {:016x}", self.tick, self.hash);
@@ -61,7 +90,7 @@ impl Save {
         if lines.next() != Some(MAGIC) {
             return Err(err("not a ridgeline save"));
         }
-        let mut save = Save { scenario: String::new(), args: vec![], world_seed: 0, world_size_m: 0, tick: 0, hash: 0, log: vec![] };
+        let mut save = Save { scenario: String::new(), args: vec![], world_seed: 0, world_size_m: 0, sim: 1, tick: 0, hash: 0, log: vec![] };
         for line in lines {
             let mut w = line.split_whitespace();
             match w.next() {
@@ -69,6 +98,7 @@ impl Save {
                     save.scenario = w.next().ok_or(err("scenario name"))?.to_string();
                     save.args = w.map(str::to_string).collect();
                 }
+                Some("sim") => save.sim = num(w.next())?,
                 Some("world") => {
                     save.world_seed = num(w.next())?;
                     save.world_size_m = num(w.next())?;
@@ -307,6 +337,20 @@ mod tests {
     use rl_core::{fx, fxi};
 
     #[test]
+    fn a_save_from_another_sim_is_refused_with_a_reason() {
+        let now = Save { scenario: "battle".into(), args: vec![], world_seed: 1, world_size_m: 6144, sim: SIM_VERSION, tick: 0, hash: 0, log: vec![] };
+        assert!(now.playable() && now.refusal().is_none());
+        let text = now.to_text();
+        assert!(text.lines().nth(1) == Some(&*format!("sim {SIM_VERSION}")));
+        assert_eq!(Save::from_text(&text).unwrap().sim, SIM_VERSION);
+        // A save from before saves said which sim they were played on.
+        let old = text.lines().filter(|l| !l.starts_with("sim ")).collect::<Vec<_>>().join("\n");
+        let old = Save::from_text(&old).unwrap();
+        assert_eq!(old.sim, 1);
+        assert!(old.refusal().unwrap().contains("older version"));
+    }
+
+    #[test]
     fn every_command_round_trips() {
         let p = V2::new(fx(12345, 7), -fxi(3));
         let cmds = [
@@ -342,6 +386,7 @@ mod tests {
             Command::Answer { side: Side::Allied, task: 5, reply: Reply::Instead { town: 7 } },
         ];
         let save = Save {
+            sim: SIM_VERSION,
             scenario: "campaign".into(),
             args: vec!["fire".into(), "guns".into()],
             world_seed: 1809,

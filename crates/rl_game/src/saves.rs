@@ -52,6 +52,8 @@ pub struct SaveInfo {
     pub modified: SystemTime,
     /// A campaign (the camera starts higher over one).
     pub campaign: bool,
+    /// Why this build can't resume it (played on another sim), if so.
+    pub refusal: Option<String>,
 }
 
 /// What a save is, in words.
@@ -102,6 +104,7 @@ fn read(path: &Path) -> Option<SaveInfo> {
         detail,
         modified,
         campaign: save.scenario == "campaign",
+        refusal: save.refusal(),
     })
 }
 
@@ -270,6 +273,7 @@ mod tests {
     #[test]
     fn a_save_reads_as_words() {
         let save = Save {
+            sim: rl_sim::save::SIM_VERSION,
             scenario: "campaign".into(),
             args: vec![
                 "fire".into(),

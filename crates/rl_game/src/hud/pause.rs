@@ -334,6 +334,7 @@ fn on_click(
             let Some(id) = id else { return };
             let _ = std::fs::create_dir_all(saves::dir());
             let probe = rl_sim::save::Save {
+                sim: rl_sim::save::SIM_VERSION,
                 scenario: id.name.clone(),
                 args: id.args.clone(),
                 world_seed: 0,

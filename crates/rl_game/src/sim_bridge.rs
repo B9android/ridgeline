@@ -94,6 +94,7 @@ pub struct ScenarioId {
 pub fn save_game(s: &SimRes, id: &ScenarioId, path: &str) -> std::io::Result<()> {
     let sim = &s.sim;
     let save = rl_sim::save::Save {
+        sim: rl_sim::save::SIM_VERSION,
         scenario: id.name.clone(),
         args: id.args.clone(),
         world_seed: sim.world.params.seed,
@@ -119,6 +120,9 @@ fn start_loading(mut commands: Commands, launch: Res<Launch>) {
     let task = AsyncComputeTaskPool::get().spawn(async move {
         if let Some(path) = &launch.replay {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
+            if let Some(why) = save.refusal() {
+                panic!("{path}: {why}");
+            }
             let world = std::sync::Arc::new(save.world());
             let replay = rl_sim::replay::Replay::new(world, &save, 5 * 60).expect("the save's scenario");
             return (replay.sim.clone(), Some(replay));
@@ -174,6 +178,9 @@ fn build(launch: &Launch, name: &str, args: &[String]) -> Sim {
     {
         if let Some(path) = &launch.load {
             let save = rl_sim::save::Save::from_text(&std::fs::read_to_string(path).expect("save")).expect("save");
+            if let Some(why) = save.refusal() {
+                panic!("{path}: {why}");
+            }
             let world = std::sync::Arc::new(save.world());
             let sim = scenario::load(world, &save).expect("the save's scenario");
             if sim.hash() != save.hash {

@@ -337,7 +337,7 @@ fn title(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
         margin: UiRect::top(px(10)),
         ..default()
     };
-    if let Some(last) = m.saves.first() {
+    if let Some(last) = m.saves.iter().find(|s| s.refusal.is_none()) {
         p.spawn(Node {
             flex_direction: FlexDirection::Column,
             ..default()
@@ -708,6 +708,9 @@ fn load(p: &mut ChildSpawnerCommands, f: &HudFonts, m: &Model) {
                 ));
             });
             r.spawn((label(&f.body, &s.detail, 13.0, INK_SOFT), Pickable::IGNORE));
+            if let Some(why) = &s.refusal {
+                r.spawn((label(&f.body, why, 13.0, Color::srgb(0.55, 0.16, 0.1)), Pickable::IGNORE));
+            }
         });
     }
     p.spawn(Node {
@@ -785,13 +788,14 @@ fn on_click(
             }
         }
         Act::Continue => {
-            if let Some(s) = m.saves.first() {
+            if let Some(s) = m.saves.iter().find(|s| s.refusal.is_none()) {
                 start_load(&mut launch, s);
                 next.set(AppState::Loading);
             }
         }
         Act::Load(i) => {
-            if let Some(s) = m.saves.get(i) {
+            // A save from another version is listed, with why, but not loaded.
+            if let Some(s) = m.saves.get(i).filter(|s| s.refusal.is_none()) {
                 start_load(&mut launch, s);
                 next.set(AppState::Loading);
             }

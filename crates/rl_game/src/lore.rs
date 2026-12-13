@@ -118,7 +118,7 @@ pub fn live(key: &str, sim: &Sim, side: Side) -> Option<String> {
         "train" => format!("A train feeds units within {:.1} km of it.", logistics::TRAIN_FEED_M as f32 / 1000.0),
         "hold" | "town" => format!("A town changes hands when a side's formed troops stand within {} m of it and the other's do not.", campaign::HOLD_M),
         "works" => format!("Works can be laid out within {:.1} km of our troops.", rl_sim::WORK_REACH_M as f32 / 1000.0),
-        "dispatch" => format!("Within {} m an order is given by word of mouth.", dispatch::EARSHOT_M),
+        "dispatch" => format!("Within {} m of headquarters an aide carries an order over in person.", dispatch::IN_PERSON_M),
         _ => return None,
     })
 }
