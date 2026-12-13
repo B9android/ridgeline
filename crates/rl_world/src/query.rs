@@ -40,7 +40,7 @@ impl World {
         let top = h00 * (sp - fx_) + h10 * fx_;
         let bot = h01 * (sp - fx_) + h11 * fx_;
         let base = (top * (sp - fy_) + bot * fy_) / (sp * sp);
-        if base <= 0 {
+        if base <= 0 || self.flat {
             return base;
         }
         // Battle-scale detail: small undulations, generated from the seed.
