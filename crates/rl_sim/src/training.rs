@@ -173,15 +173,7 @@ pub fn men_off_slots(sim: &Sim, bn: u32, tol: Fx) -> u32 {
         .count() as u32
 }
 
-/// Water no formed body of men can wade: sea, lake, or a river too deep to
-/// ford (the world's going there is 20% or less).
-pub fn deep_water(world: &World, p: V2) -> bool {
-    match world.ground_at(p) {
-        Ground::Sea | Ground::Lake => true,
-        Ground::River => world.going_percent(p) <= 20,
-        _ => false,
-    }
-}
+pub use crate::pathing::deep_water;
 
 /// Men of `bn` standing in deep water now.
 pub fn men_in_deep_water(sim: &Sim, bn: u32) -> u32 {

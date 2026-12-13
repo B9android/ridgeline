@@ -65,6 +65,19 @@ impl World {
         self.ground[self.cell_of(x_m, y_m)]
     }
 
+    /// Water too deep for formed men to wade, and whether a road runs
+    /// there (a bridge deck may lie over it): sea, lake, or a river wider
+    /// than 8 m (going 20% or less). One grid lookup, for hot loops.
+    pub fn deep_water_cell(&self, p: V2) -> (bool, bool) {
+        let k = self.cell_of(p.x.to_num(), p.y.to_num());
+        let deep = match self.ground[k] {
+            Ground::Sea | Ground::Lake => true,
+            Ground::River => self.river_w[k] > 8,
+            _ => false,
+        };
+        (deep, deep && self.road_class[k] > 0)
+    }
+
     pub fn ground_at(&self, p: V2) -> Ground {
         self.ground_at_m(p.x.to_num(), p.y.to_num())
     }

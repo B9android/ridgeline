@@ -103,7 +103,7 @@ fn range_volleys_go_off_together() {
 
 /// Stage 4: round the pond. No man may wade into a lake.
 #[test]
-#[ignore = "known broken (TRAINING.md stage 4): units march straight through lakes"]
+
 fn pond_no_man_wades_a_lake() {
     let mut sim = drill(Drill::Pond);
     let mut worst = 0;
@@ -117,7 +117,7 @@ fn pond_no_man_wades_a_lake() {
 
 /// Stage 5: over the bridge. No man may wade a deep river.
 #[test]
-#[ignore = "known broken (TRAINING.md stage 5): units wade deep rivers instead of using the bridge"]
+
 fn river_crossed_by_the_bridge() {
     let mut sim = drill(Drill::River);
     let mut worst = 0;
@@ -205,4 +205,21 @@ fn practice_tools_work_save_and_are_refused_outside_training() {
     // In a battle the tools are refused.
     let mut battle = scenario::duel(testkit::world(1809, 12_288), 1, Formation::Line, Formation::Line, 150, false);
     assert_eq!(battle.apply(Command::Practice(Practice::Hour { hour: 5 })), Err(Rejection::NotTraining));
+}
+
+/// Stages 4 and 5 on a generated island too: the routes round water are
+/// not a property of the hand-laid map.
+#[test]
+fn water_drills_hold_on_island_1809() {
+    for d in [Drill::Pond, Drill::River] {
+        let mut sim = training::drill(testkit::world(1809, 12_288), d).expect("island 1809 has the ground");
+        training::standard_orders(&mut sim);
+        let mut worst = 0;
+        let arrived = training::run_until(&mut sim, 1800, |s| {
+            worst = worst.max(men_in_deep_water(s, 0));
+            s.bns[0].dest.is_none()
+        });
+        assert_eq!(worst, 0, "{}: {worst} men stood in deep water at once", d.name());
+        assert!(arrived.is_some(), "{}: never arrived", d.name());
+    }
 }
